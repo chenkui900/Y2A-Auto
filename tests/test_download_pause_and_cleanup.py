@@ -62,5 +62,54 @@ class DownloadPauseAndCleanupTests(unittest.TestCase):
         self.assertIn('id="delete-download-after-upload"', template)
 
 
+class UploadPauseTests(unittest.TestCase):
+    """「暂停上传」全局开关：与「暂停下载」对称，两个通道可独立启停。"""
+
+    def test_default_config_has_upload_pause_flag_off(self):
+        from modules.config_manager import DEFAULT_CONFIG
+        self.assertIn('UPLOAD_PAUSED', DEFAULT_CONFIG)
+        self.assertFalse(DEFAULT_CONFIG['UPLOAD_PAUSED'])
+
+    def test_tasks_page_exposes_upload_pause_toggle(self):
+        template = _read('templates/tasks.html')
+        self.assertIn('id="uploadPauseToggleBtn"', template)
+        self.assertIn('id="uploadPausedBanner"', template)
+        self.assertIn('toggleUploadPause', template)
+        self.assertIn('/tasks/upload_pause', template)
+
+    def test_route_and_gates_exist(self):
+        app_source = _read('app.py')
+        self.assertIn("@app.route('/tasks/upload_pause'", app_source)
+        self.assertIn('upload_paused', app_source)
+        # 手动开始/批量上传/强制上传三个入口都要受「暂停上传」约束
+        self.assertIn('上传已暂停：请先点任务列表上方的「开始上传」', app_source)
+        manager_source = _read('modules/task_manager.py')
+        self.assertIn('def set_upload_paused', manager_source)
+        self.assertIn('def is_upload_paused', manager_source)
+        # 上传队列补位在暂停时不启动新上传
+        self.assertIn('if is_upload_paused():', manager_source)
+
+    def test_pause_switches_are_independent(self):
+        """下载暂停不影响上传、上传暂停不影响下载（同一模块级状态各自独立）"""
+        import sys
+        if ROOT not in sys.path:
+            sys.path.insert(0, ROOT)
+        from modules import task_manager as tm
+        try:
+            tm.set_download_paused(False, persist=False)
+            tm.set_upload_paused(False, persist=False)
+            tm.set_download_paused(True, persist=False)
+            self.assertFalse(tm.is_upload_paused())
+            self.assertTrue(tm.is_download_paused())
+            tm.set_upload_paused(True, persist=False)
+            self.assertTrue(tm.is_upload_paused())
+            tm.set_download_paused(False, persist=False)
+            self.assertTrue(tm.is_upload_paused())
+            self.assertFalse(tm.is_download_paused())
+        finally:
+            tm.set_download_paused(False, persist=False)
+            tm.set_upload_paused(False, persist=False)
+
+
 if __name__ == '__main__':
     unittest.main()

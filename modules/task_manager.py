@@ -247,10 +247,16 @@ class TaskCancelledError(Exception):
 class TaskDeferredError(Exception):
     """任务被推迟（不是失败也不是取消）：当前不满足启动条件，原样退回等待队列。
 
-    目前只有「暂停下载」用到：任务跑到下载阶段时发现下载被暂停，
-    就把任务退回 pending，等用户恢复下载后再从断点继续，绝不能落成 failed。
+    两种场景：
+    - 「下载暂停」：任务跑到下载阶段时发现下载被暂停，退回 pending 等恢复；
+    - 「YouTube 限流」：连续请求触发风控，退回 pending 并冷却一段时间再重试。
+    两者都绝不能落成 failed。后者需要保留退避说明，所以允许调用方显式要求
+    不要清空 error_message / error_category / error_at。
     """
-    pass
+
+    def __init__(self, message='', keep_error_message=False):
+        super().__init__(message)
+        self.keep_error_message = bool(keep_error_message)
 
 
 # ---------------------------------------------------------------------------
@@ -299,6 +305,90 @@ def set_download_paused(paused, persist=True):
             logger.warning(f"保存暂停下载状态失败（本次运行内存中的状态仍然生效）: {exc}")
     logger.info("下载调度：%s", "已暂停（在跑的下载会自然结束，不再启动新的下载）" if _download_paused else "已恢复，继续启动下载任务")
     return _download_paused
+
+
+# ---------------------------------------------------------------------------
+# 全局「暂停上传」开关（与「暂停下载」对称，两个通道可独立启停）
+# - 语义：已经在上传的任务自然跑完；不再启动新的上传。下载调度不受影响。
+# - 状态持久化到 config.json（UPLOAD_PAUSED），重启服务后保持暂停。
+# ---------------------------------------------------------------------------
+_UPLOAD_PAUSE_LOCK = threading.Lock()
+_upload_paused = False
+_upload_pause_state_loaded = False
+
+
+def _load_upload_pause_state():
+    """首次访问时从配置文件读一次，避免依赖模块加载顺序。"""
+    global _upload_paused, _upload_pause_state_loaded
+    try:
+        from .config_manager import load_config
+        _upload_paused = bool(load_config().get('UPLOAD_PAUSED', False))
+    except Exception as exc:  # 配置读不到时保持「未暂停」，不影响正常调度
+        logger.debug(f"读取 UPLOAD_PAUSED 失败，按未暂停处理: {exc}")
+    _upload_pause_state_loaded = True
+
+
+def is_upload_paused():
+    """当前是否处于「暂停上传」状态。"""
+    global _upload_pause_state_loaded
+    if not _upload_pause_state_loaded:
+        with _UPLOAD_PAUSE_LOCK:
+            if not _upload_pause_state_loaded:
+                _load_upload_pause_state()
+    return bool(_upload_paused)
+
+
+def set_upload_paused(paused, persist=True):
+    """切换「暂停上传」状态；persist=True 时同步写入 config.json。"""
+    global _upload_paused, _upload_pause_state_loaded
+    with _UPLOAD_PAUSE_LOCK:
+        _upload_paused = bool(paused)
+        _upload_pause_state_loaded = True
+    if persist:
+        try:
+            from .config_manager import update_config
+            update_config({'UPLOAD_PAUSED': bool(paused)})
+        except Exception as exc:
+            logger.warning(f"保存暂停上传状态失败（本次运行内存中的状态仍然生效）: {exc}")
+    logger.info("上传调度：%s", "已暂停（在跑的上传会自然结束，不再启动新的上传）" if _upload_paused else "已恢复，继续启动上传任务")
+    return _upload_paused
+
+
+# ---------------------------------------------------------------------------
+# 单任务绕过全局暂停（「单独启动」）
+# - 全局暂停下载/上传时，用户仍可对个别任务点「开始」：该任务加入绕过名单后，
+#   流水线里的暂停检查点对它放行，其余任务照常被拦住。
+# - 名单只存内存：任务线程收尾（process_task finally）时自动清除；
+#   服务重启后名单为空，恢复为纯全局暂停语义。
+# ---------------------------------------------------------------------------
+_TASK_PAUSE_BYPASS_LOCK = threading.Lock()
+_TASK_PAUSE_BYPASS = set()
+
+
+def request_pause_bypass(task_id):
+    """把任务加入「绕过全局暂停」名单（用户单独启动该任务时调用）。"""
+    if not task_id:
+        return False
+    with _TASK_PAUSE_BYPASS_LOCK:
+        _TASK_PAUSE_BYPASS.add(task_id)
+    logger.info(f"任务 {task_id[:8]} 已加入单独启动名单（绕过全局暂停）")
+    return True
+
+
+def clear_pause_bypass(task_id):
+    """把任务移出「绕过全局暂停」名单（幂等）。"""
+    if not task_id:
+        return False
+    with _TASK_PAUSE_BYPASS_LOCK:
+        return _TASK_PAUSE_BYPASS.discard(task_id) or True
+
+
+def task_pause_bypass_active(task_id):
+    """该任务是否被单独启动（绕过全局暂停）。"""
+    if not task_id:
+        return False
+    with _TASK_PAUSE_BYPASS_LOCK:
+        return task_id in _TASK_PAUSE_BYPASS
 
 
 _TASK_CANCEL_FLAGS = {}
@@ -482,6 +572,102 @@ PROCESSING_STATES = [
     TASK_STATES['DOWNLOADED'], TASK_STATES['ASR_TRANSCRIBING'], TASK_STATES['TRANSLATING_SUBTITLE'],
     TASK_STATES['ENCODING_VIDEO'], TASK_STATES['UPLOADING'],
 ]
+
+# ---------------------------------------------------------------------------
+# YouTube 限流退避
+# 批量任务放开队列时容易在几十秒内打满请求，YouTube 会直接返回
+# "This content isn't available, try again later. The current session has been
+# rate-limited by YouTube for up to an hour"。此时任务不是真的坏了，等风控窗口
+# 过去就能继续，所以退回 pending 并冷却，而不是落成 failed 让用户手工重试。
+# 退避时长按命中次数递增；超过上限才真正判失败（避免无限排队）。
+RATE_LIMIT_BACKOFF_MINUTES = (30, 45, 60, 90, 120)
+RATE_LIMIT_MAX_ATTEMPTS = 5
+_RATE_LIMIT_ATTEMPT_RE = re.compile(r'限流退避\s*(\d+)\s*/\s*(\d+)')
+
+RATE_LIMIT_ERROR_SIGNALS = (
+    'rate-limited by youtube',
+    'rate limited by youtube',
+    'rate-limit',
+    'too many requests',
+    'http error 429',
+)
+
+
+def is_rate_limited_error(text) -> bool:
+    """判断错误文本是否是 YouTube 限流（风控）而不是内容真的不可用。"""
+    lower = str(text or '').lower()
+    return any(signal in lower for signal in RATE_LIMIT_ERROR_SIGNALS)
+
+
+def _rate_limit_attempts(task) -> int:
+    """已退避次数，从 error_message 里的「限流退避 n/m」标记解析。"""
+    match = _RATE_LIMIT_ATTEMPT_RE.search(str((task or {}).get('error_message') or ''))
+    if not match:
+        return 0
+    try:
+        return int(match.group(1))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _rate_limit_backoff_minutes(attempts) -> int:
+    try:
+        value = int(attempts or 1)
+    except (TypeError, ValueError):
+        value = 1
+    index = min(max(value - 1, 0), len(RATE_LIMIT_BACKOFF_MINUTES) - 1)
+    return RATE_LIMIT_BACKOFF_MINUTES[index]
+
+
+def rate_limit_retry_ready(task) -> bool:
+    """处于限流冷却期的任务是否已到期；非限流任务恒为 True。"""
+    if str((task or {}).get('error_category') or '') != 'rate_limited':
+        return True
+    raw_at = str((task or {}).get('error_at') or '').strip()
+    if not raw_at:
+        return True
+    try:
+        hit_at = datetime.strptime(raw_at[:19], '%Y-%m-%d %H:%M:%S')
+    except ValueError:
+        return True
+    delay = _rate_limit_backoff_minutes(_rate_limit_attempts(task))
+    return datetime.now() >= hit_at + timedelta(minutes=delay)
+
+
+def mark_rate_limit_backoff(task_id, error_text, task_logger=None) -> bool:
+    """把被限流的任务退回等待队列并冷却；超过重试上限返回 False（交给调用方判失败）。"""
+    task = get_task(task_id) or {}
+    attempts = _rate_limit_attempts(task) + 1
+    if attempts > RATE_LIMIT_MAX_ATTEMPTS:
+        return False
+    delay = _rate_limit_backoff_minutes(attempts)
+    message = (
+        f"YouTube 限流退避 {attempts}/{RATE_LIMIT_MAX_ATTEMPTS}："
+        f"约 {delay} 分钟后自动重试（原始错误: {str(error_text or '')[:120]}）"
+    )
+    update_task(
+        task_id,
+        status=TASK_STATES['PENDING'],
+        error_message=message,
+        error_category='rate_limited',
+        error_at=datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        upload_progress=None,
+    )
+    if task_logger:
+        task_logger.warning(message)
+    return True
+
+
+def clear_rate_limit_backoff(task_id, task_logger=None):
+    """任务重新跑起来/成功时清掉限流标记，避免下次误判为仍在冷却。"""
+    task = get_task(task_id) or {}
+    if str(task.get('error_category') or '') != 'rate_limited':
+        return
+    try:
+        update_task(task_id, error_category=None, error_at=None, error_message=None, silent=True)
+    except Exception as exc:
+        if task_logger:
+            task_logger.debug(f"清除限流退避标记失败（忽略）: {exc}")
 
 PIPELINE_CHECKPOINT_FIELD = 'pipeline_checkpoint'
 PIPELINE_STAGE_FETCH_INFO = 'fetch_info'
@@ -948,18 +1134,67 @@ def setup_logger(name):
     if not logger.handlers:
         logger.setLevel(logging.INFO)
         log_file = os.path.join(LOGS_DIR, f'{name}.log')
-        file_handler = RotatingFileHandler(log_file, maxBytes=10485760, backupCount=5, encoding='utf-8')
+        file_handler = RotatingFileHandler(log_file, maxBytes=52428800, backupCount=20, encoding='utf-8')
         file_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
         file_handler.setFormatter(file_formatter)
         file_handler.setLevel(logging.INFO)
         logger.addHandler(file_handler)
-        console_handler = logging.StreamHandler()
+        # 非阻塞控制台输出：控制台卡死时不阻塞任务线程（详见 modules/safe_logging.py）
+        from modules.safe_logging import NonBlockingConsoleHandler
+        console_handler = NonBlockingConsoleHandler()
         console_handler.setFormatter(file_formatter)
         console_handler.setLevel(logging.INFO)
         logger.addHandler(console_handler)
     return logger
 
 logger = setup_logger('task_manager')
+
+# ---------------------------------------------------------------------------
+# AI 配置兜底
+#
+# TaskProcessor.config 是服务启动时的一份配置快照。历史上出现过快照里的
+# OPENAI_API_KEY 变成空值（运行期某次局部配置刷新覆盖所致）的情况，结果
+# 每个任务的标签生成 / 标题翻译都静默降级为「缺少OpenAI配置」，表面上
+# 一切正常、实际 AI 功能全哑。这里做一层兜底：快照里没有密钥时，回退去
+# 读磁盘上的 config/config.json，避免因为一份过期的快照废掉 AI 能力。
+# ---------------------------------------------------------------------------
+_OPENAI_CONFIG_KEYS = (
+    'OPENAI_API_KEY',
+    'OPENAI_BASE_URL',
+    'OPENAI_MODEL_NAME',
+    'OPENAI_THINKING_ENABLED',
+    'OPENAI_TIMEOUT_SECONDS',
+    'FALLBACK_OPENAI_API_KEY',
+    'FALLBACK_OPENAI_BASE_URL',
+    'FALLBACK_OPENAI_MODEL_NAME',
+)
+_OPENAI_BACKFILL_WARNED = False
+
+
+def _backfill_openai_config(config):
+    """补齐缺失的 AI 配置项。仅当快照里没有 API Key 时才读磁盘。"""
+    global _OPENAI_BACKFILL_WARNED
+    cfg = dict(config or {})
+    if str(cfg.get('OPENAI_API_KEY') or '').strip():
+        return cfg
+    try:
+        from modules.config_manager import load_config as _load_config_from_disk
+        disk = _load_config_from_disk() or {}
+    except Exception as exc:
+        logger.warning(f"运行时配置缺少 OpenAI 密钥，且回读磁盘配置失败：{exc}")
+        return cfg
+    filled = []
+    for key in _OPENAI_CONFIG_KEYS:
+        if not str(cfg.get(key) or '').strip() and str(disk.get(key) or '').strip():
+            cfg[key] = disk[key]
+            filled.append(key)
+    if 'OPENAI_API_KEY' in filled and not _OPENAI_BACKFILL_WARNED:
+        _OPENAI_BACKFILL_WARNED = True
+        logger.warning(
+            "运行时配置快照缺少 OPENAI_API_KEY，已自动回退使用 config/config.json 中的最新值"
+            "（建议排查运行期是否有残缺配置覆盖，或重启服务刷新配置快照）"
+        )
+    return cfg
 
 _TASK_EVENT_SUBSCRIBERS = set()
 _TASK_EVENT_LOCK = threading.Lock()
@@ -992,7 +1227,7 @@ def setup_task_logger(task_id):
     logger = logging.getLogger(f'task_{task_id}')
     if not logger.handlers:
         logger.setLevel(logging.INFO)
-        file_handler = RotatingFileHandler(log_file, maxBytes=5242880, backupCount=3, encoding='utf-8')
+        file_handler = RotatingFileHandler(log_file, maxBytes=52428800, backupCount=20, encoding='utf-8')
         file_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
         file_handler.setFormatter(file_formatter)
         file_handler.setLevel(logging.INFO)
@@ -1944,7 +2179,7 @@ def get_all_tasks():
     finally:
         conn.close()
 
-def get_tasks_paginated(page=1, per_page=20, status=None, search=None):
+def get_tasks_paginated(page=1, per_page=20, status=None, search=None, created_after=None, created_before=None):
     conn = None
     try:
         conn = get_db_connection()
@@ -1956,6 +2191,12 @@ def get_tasks_paginated(page=1, per_page=20, status=None, search=None):
             placeholders = ",".join(["?"] * len(status_list))
             conditions.append(f"status IN ({placeholders})")
             params.extend(status_list)
+        if created_after:
+            conditions.append("created_at >= ?")
+            params.append(created_after)
+        if created_before:
+            conditions.append("created_at < ?")
+            params.append(created_before)
         if search and search.strip():
             # 关键词搜索：标题/URL/任务ID/上传结果（AcFun、B站投稿响应里的 BV 号、链接等）
             like = f"%{search.strip()}%"
@@ -2023,8 +2264,8 @@ def get_tasks_paginated(page=1, per_page=20, status=None, search=None):
     finally:
         if conn: conn.close()
 
-def get_task_ids_filtered(status=None, search=None):
-    """按筛选条件（状态/关键词）返回全部任务ID，用于跨页批量选择。"""
+def get_task_ids_filtered(status=None, search=None, created_after=None, created_before=None):
+    """按筛选条件（状态/关键词/创建时间）返回全部任务ID，用于跨页批量选择。"""
     conn = None
     try:
         conn = get_db_connection()
@@ -2035,6 +2276,12 @@ def get_task_ids_filtered(status=None, search=None):
             placeholders = ",".join(["?"] * len(status_list))
             conditions.append(f"status IN ({placeholders})")
             params.extend(status_list)
+        if created_after:
+            conditions.append("created_at >= ?")
+            params.append(created_after)
+        if created_before:
+            conditions.append("created_at < ?")
+            params.append(created_before)
         if search and search.strip():
             like = f"%{search.strip()}%"
             conditions.append(
@@ -2201,7 +2448,9 @@ def retry_failed_tasks(config=None):
             scheduled += 1
             continue
         next_status = TASK_STATES['FAILED'] if _has_partial_upload_success(task, upload_target) else TASK_STATES['PENDING']
-        update_task(task_id, silent=True, status=next_status, error_message=None, upload_progress=None)
+        # 手动重试是用户的明确意图：顺手清掉限流退避标记，否则调度器会按冷却期继续挡着
+        update_task(task_id, silent=True, status=next_status, error_message=None,
+                    error_category=None, error_at=None, upload_progress=None)
         if start_task(task_id, config):
             scheduled += 1
         else:
@@ -2809,7 +3058,21 @@ def pump_upload_queue(reason='触发'):
     if not _QUEUE_PUMP_LOCK.acquire(blocking=False):
         return 0
     try:
+        # 「暂停上传」全局开关：不再启动新的上传；在跑的上传自然结束。
+        # 下载调度不受影响。恢复后下一轮扫描会自动补位。
+        # 「单独启动」的任务（绕过名单内）不受此限制，仍然会被补位启动。
         queued = _list_queued_upload_tasks()
+        if is_upload_paused():
+            bypass_queued = [tid for tid in queued if task_pause_bypass_active(tid)]
+            if not bypass_queued:
+                try:
+                    _refresh_queue_positions()
+                except Exception:
+                    pass
+                logger.debug(f"[上传队列] {reason}：上传已暂停，{len(queued)} 个任务继续排队，不启动新上传")
+                return 0
+            logger.info(f"[上传队列] {reason}：上传已暂停，但 {len(bypass_queued)} 个任务被单独启动，仅放行它们")
+            queued = bypass_queued
         if not queued:
             return 0
         active_ids = _get_active_task_ids()
@@ -2831,6 +3094,9 @@ def pump_upload_queue(reason='触发'):
             if activated and activated.get('scheduled'):
                 # 激活可能把任务改成 ready_for_upload，重新取一次队列
                 queued = _list_queued_upload_tasks()
+                if is_upload_paused():
+                    # 上传暂停期间只放行「单独启动」的任务，别让激活把整个队列放进来
+                    queued = [tid for tid in queued if task_pause_bypass_active(tid)]
                 active_ids = _get_active_task_ids()
                 idle = [tid for tid in queued if tid not in active_ids]
                 if not idle:
@@ -2907,6 +3173,47 @@ def promote_downloaded_pending_tasks(config=None):
     if promoted:
         pump_upload_queue(reason='已下载任务自动转上传')
     return promoted
+
+
+def requeue_upload_tasks_without_video(limit=50):
+    """「准备上传」但没有本地成品视频的任务退回等待处理，让流水线把视频补下来。
+
+    上传队列只收「有 video_path_local 文件」的任务；审核/编辑把没有视频的任务置成
+    「准备上传」后，它会永远停在那里，既不上传也不下载（界面上就是一直不动）。
+    """
+    if is_download_paused():
+        return 0
+    conn = None
+    requeued = 0
+    try:
+        conn = get_db_connection()
+        rows = conn.execute(
+            "SELECT id FROM tasks WHERE status = ? AND COALESCE(preempted, 0) = 0 "
+            "AND (video_path_local IS NULL OR TRIM(video_path_local) = '') "
+            "AND (upload_progress IS NULL OR upload_progress = '') LIMIT ?",
+            (TASK_STATES['READY_FOR_UPLOAD'], int(limit)),
+        ).fetchall()
+        for row in rows:
+            tid = row['id']
+            if _is_task_active(tid) or is_task_cancelled(tid):
+                continue
+            update_task(
+                tid,
+                status=TASK_STATES['PENDING'],
+                queue_priority=1,
+                upload_progress=None,
+                error_message=None,
+                silent=True,
+            )
+            requeued += 1
+            logger.info(f"[上传队列] 任务 {tid[:8]} 处于准备上传但没有本地视频，已退回等待处理重新下载")
+        return requeued
+    except Exception as e:
+        logger.debug(f"[上传队列] 回收无视频的准备上传任务失败（忽略）: {e}")
+        return requeued
+    finally:
+        if conn:
+            conn.close()
 
 
 def poll_scheduled_uploads():
@@ -3036,6 +3343,9 @@ class TaskSlotLimiter:
         self._limit = max(1, int(limit or 1))
         self._active = 0
         self._cond = threading.Condition()
+        # 「被强制交还」的配额令牌：任务暂停/停止后线程迟迟不退出时，
+        # 由看门狗提前把配额还给队列；线程真正退出时不能再扣减一次。
+        self._force_released = set()
 
     @property
     def limit(self):
@@ -3084,6 +3394,39 @@ class TaskSlotLimiter:
                 self._active -= 1
             self._cond.notify_all()
 
+    def acquire_token(self, blocking=True, timeout=None, cancel_check=None):
+        """获取配额并返回配额令牌；拿不到返回 None。"""
+        if self.acquire(blocking=blocking, timeout=timeout, cancel_check=cancel_check):
+            return object()
+        return None
+
+    def release_token(self, token):
+        """按令牌归还配额（幂等）。已被强制交还的令牌只清标记，不再扣减。"""
+        if token is None:
+            return False
+        with self._cond:
+            if token in self._force_released:
+                self._force_released.discard(token)
+                return False
+            if self._active > 0:
+                self._active -= 1
+            self._cond.notify_all()
+            return True
+
+    def force_release_token(self, token, reason=''):
+        """强制交还某个令牌占用的配额，让排队的后续任务立刻能启动。"""
+        if token is None:
+            return False
+        with self._cond:
+            if token in self._force_released:
+                return False
+            self._force_released.add(token)
+            if self._active > 0:
+                self._active -= 1
+            self._cond.notify_all()
+            logger.warning(f"[任务并发] 强制交还配额（{self._active}/{self._limit}）：{reason}")
+            return True
+
     def __enter__(self):
         self.acquire()
         return self
@@ -3108,6 +3451,119 @@ def init_task_semaphore(max_concurrent_tasks=3):
                     f"任务并发上限已更新为 {limit}（当前占用 {task_semaphore.active}），立即生效"
                 )
     return task_semaphore
+
+
+# ===== 任务并发配额登记：暂停/停止后强制交还，避免队列停等当前任务 =====
+# 每个任务最多占 1 个下载并发配额；这里记录 task_id -> (limiter, token)，
+# 便于「暂停/停止」后在线程迟迟不退出时提前把配额还给队列。
+_TASK_SLOT_LOCK = threading.Lock()
+_TASK_SLOT_OWNERS = {}
+_TASK_SLOT_WATCHING = set()
+
+# 暂停/停止后等待线程自行退出的宽限期；超过仍占着配额就强制交还
+TASK_SLOT_FORCE_RELEASE_GRACE_SECONDS = 8
+
+
+def _register_task_slot(task_id, limiter, token):
+    if not task_id or token is None or limiter is None:
+        return
+    with _TASK_SLOT_LOCK:
+        _TASK_SLOT_OWNERS[task_id] = (limiter, token)
+
+
+def release_task_slot(task_id):
+    """任务正常收尾：归还登记的配额（幂等，已被强制交还时不会重复扣减）。"""
+    if not task_id:
+        return False
+    with _TASK_SLOT_LOCK:
+        entry = _TASK_SLOT_OWNERS.pop(task_id, None)
+    if not entry:
+        return False
+    limiter, token = entry
+    try:
+        return limiter.release_token(token)
+    except Exception:
+        return False
+
+
+def force_release_task_slot(task_id, reason=''):
+    """强制归还某任务的并发配额，并把它从活动任务集合里摘掉，让后续任务立刻可以启动。"""
+    if not task_id:
+        return False
+    with _TASK_SLOT_LOCK:
+        entry = _TASK_SLOT_OWNERS.pop(task_id, None)
+    if not entry:
+        return False
+    limiter, token = entry
+    released = False
+    try:
+        released = limiter.force_release_token(token, reason or f"任务 {str(task_id)[:8]} 强制交还配额")
+    except Exception:
+        released = False
+    if released:
+        try:
+            _mark_task_inactive(task_id)
+        except Exception:
+            pass
+    return released
+
+
+def _is_task_slot_held(task_id):
+    with _TASK_SLOT_LOCK:
+        return task_id in _TASK_SLOT_OWNERS
+
+
+def _watch_task_slot_after_cancel(task_id, grace_seconds=None):
+    """暂停/停止任务的看门狗：宽限期后线程仍占着配额就强制交还。
+
+    典型场景：暂停一个正在下载/翻译/上传的任务，子进程或 SDK 调用卡住不返回，
+    并发配额被这个已经停掉的任务白占着，后面的任务全部排队不动。
+    """
+    grace = TASK_SLOT_FORCE_RELEASE_GRACE_SECONDS if grace_seconds is None else float(grace_seconds)
+    try:
+        deadline = time.time() + grace
+        while time.time() < deadline:
+            if not _is_task_slot_held(task_id):
+                return
+            time.sleep(0.5)
+        if not _is_task_slot_held(task_id):
+            return
+        if force_release_task_slot(
+            task_id,
+            f"任务 {str(task_id)[:8]} 已暂停/停止 {int(grace)} 秒但线程未退出",
+        ):
+            # 配额一还，立刻把后面的任务接上（下载队列 + 上传队列各推一次）
+            try:
+                processor = _global_task_processor
+                if processor is not None:
+                    processor._check_and_start_next_pending_task()
+            except Exception as e:
+                logger.debug(f"[任务并发] 强制交还后启动后续任务失败（忽略）: {e}")
+            try:
+                pump_upload_queue('暂停/停止任务强制交还配额')
+            except Exception:
+                pass
+    finally:
+        with _TASK_SLOT_LOCK:
+            _TASK_SLOT_WATCHING.discard(task_id)
+
+
+def start_task_slot_watchdog(task_id, grace_seconds=None):
+    """暂停/停止任务后启动看门狗（同一任务只挂一个），让队列不必等它恢复。"""
+    if not task_id:
+        return False
+    with _TASK_SLOT_LOCK:
+        if task_id in _TASK_SLOT_WATCHING:
+            return False
+        _TASK_SLOT_WATCHING.add(task_id)
+    threading.Thread(
+        target=_watch_task_slot_after_cancel,
+        args=(task_id, grace_seconds),
+        name=f"slot_watch_{str(task_id)[:8]}",
+        daemon=True,
+    ).start()
+    return True
+
 
 def reset_stuck_tasks(skip_active=False, cancel_active=False):
     conn = get_db_connection()
@@ -3352,7 +3808,8 @@ class TaskProcessor:
                 if task_semaphore is None: init_task_semaphore(self._current_max_concurrent_tasks)
                 assert task_semaphore is not None, "task_semaphore 应该已经初始化"
                 local_task_semaphore = task_semaphore
-                slot_acquired = local_task_semaphore.acquire(blocking=False)
+                slot_token = local_task_semaphore.acquire_token(blocking=False)
+                slot_acquired = slot_token is not None
                 if not slot_acquired:
                     # 不再为每个任务注册 2 秒重试：任务多时会在后台形成「每 2 秒
                     # 把所有任务重试一遍」的日志/数据库风暴。这里只返回「等待配额」，
@@ -3365,10 +3822,11 @@ class TaskProcessor:
                 import threading
                 release_slot_on_failure = True
                 task_marked_active = False
+                slot_registered = False
                 def run_task_wrapper():
                     try:
                         logger.info(f"任务 {task_id} 开始在线程中执行")
-                        self.process_task(task_id, slot_already_acquired=True, acquired_task_semaphore=local_task_semaphore)
+                        self.process_task(task_id, slot_already_acquired=True, acquired_task_semaphore=local_task_semaphore, acquired_slot_token=slot_token)
                     except Exception as e:
                         logger.error(f"任务 {task_id} 执行出错: {str(e)}")
                         import traceback
@@ -3376,11 +3834,15 @@ class TaskProcessor:
                         update_task(task_id, status=TASK_STATES['FAILED'], error_message=f"执行出错: {str(e)}")
                     finally:
                         _mark_task_inactive(task_id)
+                        clear_pause_bypass(task_id)
                 try:
                     if not _mark_task_active(task_id):
                         logger.warning(f"任务 {task_id} 在线程启动前检测到重复调度，已跳过")
                         return f"thread_{task_id}"
                     task_marked_active = True
+                    # 登记配额归属：暂停/停止后线程卡住时，看门狗可强制交还，避免队列停等
+                    _register_task_slot(task_id, local_task_semaphore, slot_token)
+                    slot_registered = True
                     if is_preempted_resume:
                         # 已经拿到配额、马上要继续跑了：清掉让位标记，处理完再回上传队列正常排队
                         update_task(task_id, preempted=0, queue_priority=0, queue_position=None, upload_progress=None, silent=True)
@@ -3396,7 +3858,12 @@ class TaskProcessor:
                 finally:
                     if release_slot_on_failure:
                         if task_marked_active: _mark_task_inactive(task_id)
-                        local_task_semaphore.release()
+                        if slot_registered:
+                            with _TASK_SLOT_LOCK:
+                                _TASK_SLOT_OWNERS.pop(task_id, None)
+                            local_task_semaphore.release_token(slot_token)
+                        else:
+                            local_task_semaphore.release()
                 logger.info(f"任务 {task_id} 已在后台线程启动")
                 return f"thread_{task_id}"
         except Exception as e:
@@ -3406,10 +3873,11 @@ class TaskProcessor:
             update_task(task_id, status=TASK_STATES['FAILED'], error_message=f"调度失败: {str(e)}")
             return None
 
-    def process_task(self, task_id, slot_already_acquired=False, acquired_task_semaphore=None):
+    def process_task(self, task_id, slot_already_acquired=False, acquired_task_semaphore=None, acquired_slot_token=None):
         task_logger = setup_task_logger(task_id)
         task_logger.info(f"开始处理任务 {task_id}")
         slot_acquired = bool(slot_already_acquired)
+        slot_token = acquired_slot_token
         active_task_semaphore = acquired_task_semaphore
         if slot_already_acquired and active_task_semaphore is None:
             task_logger.warning("slot_already_acquired=True 但未提供信号量实例，改为重新获取并发配额")
@@ -3433,8 +3901,11 @@ class TaskProcessor:
                 try:
                     while True:
                         if is_task_cancelled(task_id): raise TaskCancelledError("任务已取消")
-                        if active_task_semaphore.acquire(timeout=0.5):
+                        token = active_task_semaphore.acquire_token(timeout=0.5)
+                        if token is not None:
                             slot_acquired = True
+                            slot_token = token
+                            _register_task_slot(task_id, active_task_semaphore, token)
                             break
                     task_logger.info("获得任务并发配额，开始执行任务")
                 except TaskCancelledError:
@@ -3576,11 +4047,16 @@ class TaskProcessor:
                         task_logger.info("任务处理并上传完成")
             else:
                 update_task(task_id, status=TASK_STATES['READY_FOR_UPLOAD'])
-        except TaskDeferredError:
-            # 下载被暂停：任务退回等待队列，已完成的阶段存在 checkpoint 里，恢复后从下载这一步接着走
-            task_logger.info("任务已推迟（下载已暂停），退回等待队列")
+        except TaskDeferredError as defer_exc:
+            # 下载被暂停 / YouTube 限流：任务退回等待队列，已完成的阶段存在 checkpoint 里。
+            # 限流场景要保留退避说明（error_category=rate_limited + error_at），
+            # 调度器据此判断冷却是否到期，所以不能像暂停那样一把清空。
+            task_logger.info("任务已推迟，退回等待队列")
             try:
-                update_task(task_id, status=TASK_STATES['PENDING'], error_message=None)
+                if getattr(defer_exc, 'keep_error_message', False):
+                    update_task(task_id, status=TASK_STATES['PENDING'])
+                else:
+                    update_task(task_id, status=TASK_STATES['PENDING'], error_message=None)
             except Exception as _defer_err:
                 task_logger.warning(f"推迟任务时写库失败: {_defer_err}")
         except TaskCancelledError:
@@ -3595,11 +4071,20 @@ class TaskProcessor:
             clear_task_cancel(task_id, clear_flag=True)
             # 兜底清掉可能残留的暂停标记，避免影响该任务下一次「停止」
             clear_task_pause(task_id)
+            # 单独启动的绕过标记随任务线程结束一并清除
+            clear_pause_bypass(task_id)
             # 让位标记的落库结果已在 finalize_cancelled_task / update_task 里处理，这里只清内存标记
             clear_task_preempt(task_id)
             if slot_acquired:
-                try: active_task_semaphore.release()
-                except Exception: pass
+                if slot_token is not None:
+                    # 按令牌归还：被看门狗强制交还过时只清标记，不会重复扣减
+                    with _TASK_SLOT_LOCK:
+                        _TASK_SLOT_OWNERS.pop(task_id, None)
+                    try: active_task_semaphore.release_token(slot_token)
+                    except Exception: pass
+                else:
+                    try: active_task_semaphore.release()
+                    except Exception: pass
             try: gc.collect()
             except Exception: pass
             import threading, time
@@ -3627,6 +4112,11 @@ class TaskProcessor:
             logger.debug(f"输出等待队列顺序失败（忽略）: {e}")
 
     def _check_and_start_next_pending_task(self):
+        # 「准备上传但没有本地视频」的任务永远传不上去，先退回等待处理重新下载
+        try:
+            requeue_upload_tasks_without_video()
+        except Exception as e:
+            logger.debug(f"[上传队列] 回收无视频准备上传任务失败（忽略）: {e}")
         # 已下载完成、只差上传的任务先转上传队列：上传并发独立于下载并发，
         # 不能因为下载配额满了就把「下载 100%」的任务一直卡在等待处理。
         try:
@@ -3683,6 +4173,19 @@ class TaskProcessor:
             and not is_task_cancelled(task.get('id'))
         ]
         candidates = paused_resume_tasks + pending_tasks
+        if candidates:
+            # 被 YouTube 限流的任务在冷却期内不参与调度：否则扫描会每 30 秒把它们
+            # 重新拉起来继续撞风控，退避就形同虚设。
+            ready_candidates = []
+            cooling = 0
+            for _task in candidates:
+                if rate_limit_retry_ready(_task):
+                    ready_candidates.append(_task)
+                else:
+                    cooling += 1
+            if cooling:
+                logger.info(f"{cooling} 个任务处于 YouTube 限流冷却期，本轮跳过（到期后自动重试）")
+            candidates = ready_candidates
         if not candidates:
             if active_task_ids:
                 logger.info(f"当前没有可启动的任务（{len(active_task_ids)} 个任务线程处于活动状态）")
@@ -3805,13 +4308,16 @@ class TaskProcessor:
     def _download_video_file(self, task_id, youtube_url, task_logger):
         """下载视频本体。返回 True 表示视频已就绪；False 表示失败（状态与原因已写入任务）。"""
         from modules.youtube_handler import download_video_data
-        if is_download_paused():
+        if is_download_paused() and not task_pause_bypass_active(task_id):
             # 暂停下载期间绝不新开下载：任务原样退回等待队列（进度/checkpoint 都保留），
             # 恢复下载后会从断点接着跑，既不算失败也不丢已完成的阶段。
+            # 「单独启动」的任务（绕过名单内）不受此限制。
             task_logger.info("下载已暂停：本任务推迟下载，退回等待队列")
             raise TaskDeferredError("下载已暂停")
         task_logger.info(f"审核通过，开始下载视频文件: {youtube_url}")
-        update_task(task_id, status=TASK_STATES['DOWNLOADING'])
+        # 进入下载阶段即清掉历史错误信息：否则上一轮失败、这一轮成功的任务
+        # 会一直把旧错误挂在界面上，看起来像还在报错。
+        update_task(task_id, status=TASK_STATES['DOWNLOADING'], error_message=None)
         _raise_if_cancelled(task_id, task_logger)
         # 注册到下载限速控制器：让总带宽按「当前实际在下载的任务数」动态分配，
         # 任务结束后注销；实现「并发设 4 但只有 1 个在下载时吃满带宽、多个同时下载时自动均分」。
@@ -3854,8 +4360,10 @@ class TaskProcessor:
                 if is_task_cancelled(task_id): raise TaskCancelledError("任务已取消")
                 if success:
                     task_logger.info("视频文件下载成功")
+                    # 真的下成功了就把限流标记清掉，别让残留标记影响下一次调度判断
+                    clear_rate_limit_backoff(task_id, task_logger)
                     task = get_task(task_id)
-                    update_data = {'status': TASK_STATES['DOWNLOADED'], 'video_path_local': result.get('video_path', ''), 'upload_progress': None, 'download_progress': 1.0}
+                    update_data = {'status': TASK_STATES['DOWNLOADED'], 'video_path_local': result.get('video_path', ''), 'upload_progress': None, 'download_progress': 1.0, 'error_message': None}
                     if task is not None:
                         if result.get('metadata_path') and not task.get('metadata_json_path_local'): update_data['metadata_json_path_local'] = result.get('metadata_path')
                         if result.get('cover_path') and not task.get('cover_path_local'): update_data['cover_path_local'] = result.get('cover_path')
@@ -3864,15 +4372,23 @@ class TaskProcessor:
                 last_error = str(result)
                 task_logger.error(f"视频文件下载失败（第 {attempt} 次）: {last_error}")
                 if attempt == 1:
-                    if is_download_paused():
+                    if is_download_paused() and not task_pause_bypass_active(task_id):
                         # 第一次失败恰好赶上用户按了暂停：不再重试，退回队列等恢复
                         task_logger.info("下载已暂停：不再重试下载，任务退回等待队列")
                         raise TaskDeferredError("下载已暂停")
                     # 续传失败多半是碎片损坏，清掉碎片再整段重下一次
                     if self._clean_partial_downloads(task_id, task_logger) > 0:
-                        update_task(task_id, status=TASK_STATES['DOWNLOADING'], upload_progress='0.0%', download_progress=0.0)
+                        update_task(task_id, status=TASK_STATES['DOWNLOADING'], upload_progress='0.0%', download_progress=0.0, error_message=None)
                         continue
                 break
+            # YouTube 限流不是「内容真的没了」：退回等待队列冷却一段时间，等风控窗口
+            # 过去后由调度扫描自动重试。只有连续命中超过上限才按真失败处理。
+            if is_rate_limited_error(last_error):
+                if mark_rate_limit_backoff(task_id, last_error, task_logger):
+                    raise TaskDeferredError("YouTube 限流，已推迟重试", keep_error_message=True)
+                task_logger.error(
+                    f"YouTube 限流已连续命中 {RATE_LIMIT_MAX_ATTEMPTS} 次，判定失败（请检查网络出口 IP 或配置代理）"
+                )
             update_task(task_id, status=TASK_STATES['FAILED'], error_message=f"下载视频失败: {last_error}")
             return False
         finally:
@@ -3951,6 +4467,7 @@ class TaskProcessor:
         upload_target = _get_task_upload_target(task)
         effective_limits = _get_effective_metadata_limits(upload_target)
         openai_config = {'OPENAI_API_KEY': self.config.get('OPENAI_API_KEY', ''), 'OPENAI_BASE_URL': self.config.get('OPENAI_BASE_URL', ''), 'OPENAI_MODEL_NAME': self.config.get('OPENAI_MODEL_NAME', 'gpt-3.5-turbo'), 'OPENAI_THINKING_ENABLED': self.config.get('OPENAI_THINKING_ENABLED', False), 'FALLBACK_OPENAI_API_KEY': self.config.get('FALLBACK_OPENAI_API_KEY', ''), 'FALLBACK_OPENAI_BASE_URL': self.config.get('FALLBACK_OPENAI_BASE_URL', ''), 'FALLBACK_OPENAI_MODEL_NAME': self.config.get('FALLBACK_OPENAI_MODEL_NAME', ''), 'FIXED_PARTITION_ID': self.config.get('FIXED_PARTITION_ID', '')}
+        openai_config = _backfill_openai_config(openai_config)
         for prompt_key in ('METADATA_TRANSLATE_MODE', 'METADATA_TRANSLATE_TEXT', 'METADATA_DESC_RETRY_MODE', 'METADATA_DESC_RETRY_TEXT'):
             if prompt_key in self.config: openai_config[prompt_key] = self.config[prompt_key]
         translate_title = bool(self.config.get('TRANSLATE_TITLE', True) and task.get('video_title_original'))
@@ -5814,6 +6331,7 @@ class TaskProcessor:
         title = safe_str(task.get('video_title_translated') or task.get('video_title_original'))
         description = safe_str(task.get('description_translated') or task.get('description_original'))
         openai_config = {'OPENAI_API_KEY': self.config.get('OPENAI_API_KEY', ''), 'OPENAI_BASE_URL': self.config.get('OPENAI_BASE_URL', ''), 'OPENAI_MODEL_NAME': self.config.get('OPENAI_MODEL_NAME', 'gpt-3.5-turbo'), 'OPENAI_THINKING_ENABLED': self.config.get('OPENAI_THINKING_ENABLED', False), 'FALLBACK_OPENAI_API_KEY': self.config.get('FALLBACK_OPENAI_API_KEY', ''), 'FALLBACK_OPENAI_BASE_URL': self.config.get('FALLBACK_OPENAI_BASE_URL', ''), 'FALLBACK_OPENAI_MODEL_NAME': self.config.get('FALLBACK_OPENAI_MODEL_NAME', ''), 'FIXED_PARTITION_ID': self.config.get('FIXED_PARTITION_ID', '')}
+        openai_config = _backfill_openai_config(openai_config)
         preset_tags = parse_preset_tags(self.config.get('PRESET_TAGS', ''))
         preset_effective = is_preset_tags_effective(self.config)
         if not preset_effective:
@@ -5846,6 +6364,7 @@ class TaskProcessor:
         tags_generated = _normalize_tags_list(task.get('tags_generated'))
         upload_target = _get_task_upload_target(task)
         openai_config = {'OPENAI_API_KEY': self.config.get('OPENAI_API_KEY', ''), 'OPENAI_BASE_URL': self.config.get('OPENAI_BASE_URL', ''), 'OPENAI_MODEL_NAME': self.config.get('OPENAI_MODEL_NAME', 'gpt-3.5-turbo'), 'OPENAI_THINKING_ENABLED': self.config.get('OPENAI_THINKING_ENABLED', False), 'OPENAI_TIMEOUT_SECONDS': self.config.get('OPENAI_TIMEOUT_SECONDS', 600), 'FALLBACK_OPENAI_API_KEY': self.config.get('FALLBACK_OPENAI_API_KEY', ''), 'FALLBACK_OPENAI_BASE_URL': self.config.get('FALLBACK_OPENAI_BASE_URL', ''), 'FALLBACK_OPENAI_MODEL_NAME': self.config.get('FALLBACK_OPENAI_MODEL_NAME', ''), 'FIXED_PARTITION_ID': self.config.get('FIXED_PARTITION_ID', ''), 'FIXED_PARTITION_ID_BILIBILI': self.config.get('FIXED_PARTITION_ID_BILIBILI', ''), 'RECOMMEND_PARTITION_WITH_COVER': self.config.get('RECOMMEND_PARTITION_WITH_COVER', False)}
+        openai_config = _backfill_openai_config(openai_config)
         cover_path = task.get('cover_path_local', '')
         if not self.config.get('RECOMMEND_PARTITION', False) or not (title or description): return True
         targets_to_recommend = []
@@ -6216,7 +6735,7 @@ class TaskProcessor:
         from modules.acfun_uploader import AcfunUploader
         task = get_task(task_id)
         if not task: return
-        update_task(task_id, status=TASK_STATES['UPLOADING'])
+        update_task(task_id, status=TASK_STATES['UPLOADING'], error_message=None)
         video_path = task.get('video_path_local', '') if task else ''
         cover_path = task.get('cover_path_local', '') if task else ''
         title = (task.get('video_title_translated', '') or task.get('video_title_original', '')) if task else ''
@@ -6229,7 +6748,13 @@ class TaskProcessor:
             if not youtube_url:
                 update_task(task_id, status=TASK_STATES['FAILED'], error_message="无法获取YouTube URL，无法下载视频")
                 return
-            if not self._download_video_file(task_id, youtube_url, task_logger):
+            try:
+                _download_ok = self._download_video_file(task_id, youtube_url, task_logger)
+            except TaskDeferredError:
+                # 下载被暂停 / YouTube 限流：状态已由 _download_video_file 写好（退回等待队列），
+                # 这里直接结束上传流程，不能继续往下走「缺少 video_path」的失败分支。
+                return
+            if not _download_ok:
                 # 下载失败时状态与真实原因已由 _download_video_file 写入，这里直接结束，
                 # 避免被后面的「上传参数不完整，缺少 video_path」覆盖掉真正的原因。
                 return
@@ -6240,7 +6765,7 @@ class TaskProcessor:
         if not subtitle_prepared:
             task = self._prepare_subtitle_for_upload(task_id, task_logger) or task
             video_path = task.get('video_path_local', '') if task else video_path
-        update_task(task_id, status=TASK_STATES['UPLOADING'])
+        update_task(task_id, status=TASK_STATES['UPLOADING'], error_message=None)
         tags = resolve_upload_tags(self.config, task.get('tags_generated') if task else None, PLATFORM_ACFUN, logger_obj=task_logger)
         metadata_path = task.get('metadata_json_path_local', '') if task else ''
         original_url = ''
@@ -6301,7 +6826,7 @@ class TaskProcessor:
         from modules.bilibili_uploader import BilibiliUploader
         task = get_task(task_id)
         if not task: return
-        update_task(task_id, status=TASK_STATES['UPLOADING'], upload_progress='0.0%')
+        update_task(task_id, status=TASK_STATES['UPLOADING'], upload_progress='0.0%', error_message=None)
         video_path = task.get('video_path_local', '') if task else ''
         cover_path = task.get('cover_path_local', '') if task else ''
         title = (task.get('video_title_translated', '') or task.get('video_title_original', '')) if task else ''
@@ -6314,7 +6839,13 @@ class TaskProcessor:
             if not youtube_url:
                 update_task(task_id, status=TASK_STATES['FAILED'], error_message="无法获取YouTube URL，无法下载视频", upload_progress=None)
                 return
-            if not self._download_video_file(task_id, youtube_url, task_logger):
+            try:
+                _download_ok = self._download_video_file(task_id, youtube_url, task_logger)
+            except TaskDeferredError:
+                # 下载被暂停 / YouTube 限流：状态已由 _download_video_file 写好（退回等待队列），
+                # 这里直接结束上传流程，不能继续往下走「缺少 video_path」的失败分支。
+                return
+            if not _download_ok:
                 # 下载失败时状态与真实原因已由 _download_video_file 写入，这里直接结束，
                 # 避免被后面的「上传参数不完整，缺少 video_path」覆盖掉真正的原因。
                 return
@@ -6325,7 +6856,7 @@ class TaskProcessor:
         if not subtitle_prepared:
             task = self._prepare_subtitle_for_upload(task_id, task_logger) or task
             video_path = task.get('video_path_local', '') if task else video_path
-        update_task(task_id, status=TASK_STATES['UPLOADING'], upload_progress='0.0%')
+        update_task(task_id, status=TASK_STATES['UPLOADING'], upload_progress='0.0%', error_message=None)
         tags = resolve_upload_tags(self.config, task.get('tags_generated') if task else None, PLATFORM_BILIBILI, logger_obj=task_logger)
         metadata_path = task.get('metadata_json_path_local', '') if task else ''
         original_url = task.get('youtube_url', '') if task else ''
@@ -6529,7 +7060,7 @@ def force_upload_task(task_id, config=None):
         pass
     task = get_task(task_id)
     if not task: return False
-    allowed_states = [TASK_STATES['AWAITING_REVIEW'], TASK_STATES['COMPLETED'], TASK_STATES['PENDING'], TASK_STATES['READY_FOR_UPLOAD']]
+    allowed_states = [TASK_STATES['AWAITING_REVIEW'], TASK_STATES['COMPLETED'], TASK_STATES['PENDING'], TASK_STATES['READY_FOR_UPLOAD'], TASK_STATES['FAILED']]
     if task['status'] not in allowed_states: return False
     # 没有成品视频就没有可上传的东西，别把任务塞进上传队列
     if not task_has_downloaded_video(task): return False

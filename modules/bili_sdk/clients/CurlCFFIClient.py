@@ -56,7 +56,14 @@ class CurlCFFIClient(BiliAPIClient):
                 verify=verify_ssl,
                 trust_env=trust_env,
                 impersonate=impersonate,
-                http_version=(curl_cffi.CurlHttpVersion.V2_0 if http2 else None),
+                # http2=False 时显式强制 HTTP/1.1：本机网络环境下 h2 长上传会被
+                # 中间链路掐断（curl 92 PROTOCOL_ERROR），并污染连接复用导致
+                # 后续重试报 curl 60 证书过期。B 站 API 与 upos 上传均兼容 HTTP/1.1。
+                http_version=(
+                    curl_cffi.CurlHttpVersion.V2_0
+                    if http2
+                    else curl_cffi.CurlHttpVersion.V1_1
+                ),
             )
         self.__ws: Dict[int, requests.AsyncWebSocket] = {}
         self.__ws_cnt: int = 0

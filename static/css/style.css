@@ -1010,13 +1010,13 @@ body {
 /* 表格列宽设置（总和≤100%，避免出现横向滚动条）；实际宽度由 adjustTableColumns 按容器像素覆盖 */
 .tasks-table th.col-id { width: 7%; }
 .tasks-table th.col-title { width: 20%; }
-.tasks-table th.col-status { width: 10%; }
-.tasks-table th.col-time { width: 7%; }
+.tasks-table th.col-status { width: 20%; }
+.tasks-table th.col-time { width: 6%; }
 .tasks-table th.col-platform { width: 4%; }
-.tasks-table th.col-partition { width: 7%; }
-.tasks-table th.col-tags { width: 10%; }
-.tasks-table th.col-result { width: 7%; }
-.tasks-table th.col-actions { width: 20%; }
+.tasks-table th.col-partition { width: 8%; }
+.tasks-table th.col-tags { width: 7%; }
+.tasks-table th.col-result { width: 4%; }
+.tasks-table th.col-actions { width: 11%; }
 
 /* 防止首列内容外溢覆盖后续列（例如复制按钮与标题行重叠） */
 .tasks-table td.col-id, .tasks-table th.col-id {

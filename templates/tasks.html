@@ -34,6 +34,24 @@
                 </button>
                 {% endif %}
             </div>
+            <!-- 「今日新增」筛选指示：仅当 URL 带 created=today 时显示 -->
+            {% if current_created_filter == 'today' %}
+            <span class="badge bg-primary-subtle text-primary d-flex align-items-center gap-1 py-2 px-2" title="只显示今天创建的任务">
+                今日新增
+                <a href="javascript:void(0)" onclick="clearCreatedFilter()" class="text-primary ms-1" title="清除今日新增筛选" style="text-decoration:none;">
+                    <i class="bi bi-x-lg" style="font-size: .75rem;"></i>
+                </a>
+            </span>
+            {% endif %}
+            {% if current_status_filter %}
+            {% set _cur_status_label = (status_options|selectattr('value', 'equalto', current_status_filter)|map(attribute='label')|first) %}
+            <span class="badge bg-secondary-subtle text-secondary d-flex align-items-center gap-1 py-2 px-2" title="当前状态筛选">
+                {{ _cur_status_label or current_status_filter }}
+                <a href="javascript:void(0)" onclick="applyStatusFilter('')" class="text-secondary ms-1" title="清除状态筛选" style="text-decoration:none;">
+                    <i class="bi bi-x-lg" style="font-size: .75rem;"></i>
+                </a>
+            </span>
+            {% endif %}
             <div id="tasksRefreshIndicator" class="d-none" aria-hidden="true">
                 <span class="spinner-border spinner-border-sm text-primary" role="status" aria-label="正在刷新"></span>
             </div>
@@ -55,6 +73,14 @@
                     title="暂停后不再开始新的下载任务，已经在下载的任务会自然跑完；上传队列不受影响。再点一次即可恢复">
                 <i class="bi bi-{{ 'play-circle' if download_paused|default(false) else 'pause-circle' }}"></i>
                 <span id="downloadPauseToggleText">{{ '开始下载' if download_paused|default(false) else '暂停下载' }}</span>
+            </button>
+
+            <button type="button" class="btn {{ 'btn-danger' if upload_paused|default(false) else 'btn-outline-danger' }} me-2"
+                    id="uploadPauseToggleBtn" data-paused="{{ '1' if upload_paused|default(false) else '0' }}"
+                    onclick="toggleUploadPause()"
+                    title="暂停后不再开始新的上传任务，已经在上传的任务会自然跑完；下载队列不受影响。再点一次即可恢复">
+                <i class="bi bi-{{ 'play-circle' if upload_paused|default(false) else 'pause-circle' }}"></i>
+                <span id="uploadPauseToggleText">{{ '开始上传' if upload_paused|default(false) else '暂停上传' }}</span>
             </button>
 
             {% if tasks %}
@@ -106,6 +132,12 @@
     <div class="alert alert-warning d-flex align-items-center gap-2 py-2 mb-3 {{ '' if download_paused|default(false) else 'd-none' }}" id="downloadPausedBanner" role="status">
         <i class="bi bi-pause-circle-fill"></i>
         <span>下载已暂停：当前正在下载的任务会自然跑完，之后不再开始新的下载（上传队列照常进行）。点上方「开始下载」恢复。</span>
+    </div>
+
+    <!-- 上传暂停提示条 -->
+    <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3 {{ '' if upload_paused|default(false) else 'd-none' }}" id="uploadPausedBanner" role="status">
+        <i class="bi bi-pause-circle-fill"></i>
+        <span>上传已暂停：当前正在上传的任务会自然跑完，之后不再开始新的上传（下载队列照常进行）。点上方「开始上传」恢复。</span>
     </div>
 
     <!-- 跨页批量选择工具条 -->
@@ -630,9 +662,56 @@ footer.footer-tight {
 
 /* 状态列：进度说明文字（如「排队等待上传配额（第 N 位）…」）允许在列宽内换行，避免被截断 */
 .tasks-table td.col-status [data-task-progress] {
-    white-space: normal;
     word-break: break-word;
     line-height: 1.3;
+}
+
+/* ---- 横向单行布局：标题、状态两块都在一行内排布，不再竖向堆叠 ---- */
+.tasks-table td.col-title,
+.tasks-table td.col-status {
+    overflow: hidden;
+}
+.title-line {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.status-line {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.status-line .status-timing,
+.status-line [data-task-download] {
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+.status-line .status-transfer {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex-shrink: 1;
+}
+.status-line .status-progress {
+    width: 42px;
+    height: 6px;
+    flex-shrink: 0;
+    margin: 0;
+}
+/* 状态说明（如「排队等待上传配额（第 N 位）」）过长时省略，全文看 title */
+.status-line [data-task-progress] {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* 操作列按钮不换行 */
@@ -670,7 +749,7 @@ footer.footer-tight {
     flex: 1 1 0;
     min-width: 0;
     display: -webkit-box;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 1;         /* 横向单行布局：失败原因只占一行，完整内容在 title 里 */
     -webkit-box-orient: vertical;
     overflow: hidden;
     white-space: normal;
@@ -811,6 +890,34 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         window.location.href = url.toString();
     }
 
+    // 清除「今日新增」筛选
+    function clearCreatedFilter() {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('created');
+        url.searchParams.delete('page');
+        window.location.href = url.toString();
+    }
+
+    // 进入编辑/审核页时带上当前列表筛选（status/q/created/page），
+    // 使返回任务列表或保存后仍停留在原筛选。
+    (function attachBackFilterToTaskLinks() {
+        const decorate = (a) => {
+            if (!a || !a.getAttribute) return;
+            const href = a.getAttribute('href') || '';
+            if (!/^\/tasks\/[^/]+\/(edit|review)/.test(href)) return;
+            if (href.indexOf('next=') !== -1) return;
+            const back = window.location.pathname + window.location.search;
+            a.setAttribute('href', href + (href.indexOf('?') === -1 ? '?' : '&') + 'next=' + encodeURIComponent(back));
+        };
+        document.addEventListener('click', function (e) {
+            const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+            if (a) decorate(a);
+        }, true);
+        document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('a[href*="/edit"], a[href*="/review"]').forEach(decorate);
+        });
+    })();
+
     // --- 动态计算并分配表格列宽 (基于当前页面分辨率) ---
     // 列序: check/title/status/time/platform/partition/tags/result/actions/failreason
     // 标题列不设固定宽度，自动占据剩余空间；次要列在窄屏下由 CSS 媒体查询隐藏
@@ -829,12 +936,13 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         const compact = containerWidth < 1200;
 
         // 各固定宽度列的取值（0 表示该列被隐藏，仅兜底）
-        // 更新时间/平台/分区收窄，省出的宽度给操作列，保证 4 个按钮一行全部显示
+        // 横向单行布局：状态列要放下「徽章 + 已耗时/剩余 + 进度条 + 百分比 + 速度」，因此最宽；
+        // 更新时间/平台/分区/失败原因收窄；操作列保证 4 个按钮一行全部显示。
         const w = wide
-            ? { check: 40, status: 130, time: 96,  platform: 64, partition: 96,  tags: 160, result: 70,  actions: 164, fail: 300 }
+            ? { check: 40, status: 340, time: 80, platform: 56, partition: 118, tags: 104, result: 62,  actions: 168, fail: 160 }
             : (compact
-                ? { check: 40, status: 110, time: 92,  platform: 60, partition: 80,  tags: 0,   result: 0,   actions: 156, fail: 190 }
-                : { check: 40, status: 120, time: 94,  platform: 62, partition: 88,  tags: 0,   result: 66,  actions: 158, fail: 240 });
+                ? { check: 40, status: 280, time: 68, platform: 48, partition: 84,  tags: 0,   result: 0,   actions: 156, fail: 140 }
+                : { check: 40, status: 320, time: 76, platform: 52, partition: 104, tags: 0,   result: 60,  actions: 164, fail: 160 });
 
         // 切换表格上的响应式 class（配合 CSS 隐藏对应的 th/td 单元格）
         table.classList.toggle('cw-1500', !wide);
@@ -1466,13 +1574,33 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         return `${d} 天 ${hh} 小时`;
     }
 
+    // 紧凑时长（横向单行布局用，与后端 _human_duration_compact 口径一致）：16:07 / 1:23:45 / 2天3时
+    function formatDurationCompact(seconds) {
+        let sec = Math.floor(Number(seconds));
+        if (!isFinite(sec) || sec < 0) sec = 0;
+        const days = Math.floor(sec / 86400);
+        if (days > 0) return `${days}天${Math.floor((sec % 86400) / 3600)}时`;
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = sec % 60;
+        if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
     // 上传中任务：每秒刷新「已耗时」（按 data-start-epoch 计算，页面刷新不丢起点）
     function updateUploadTiming(root = document) {
         queryAllWithin(root, '[data-upload-timing]').forEach(box => {
             const startEpoch = parseInt(box.getAttribute('data-start-epoch'), 10);
             const elapsedEl = box.querySelector('[data-upload-elapsed]');
             if (elapsedEl && startEpoch) {
-                elapsedEl.textContent = formatDuration(Math.max(0, Math.floor(Date.now() / 1000) - startEpoch));
+                const elapsed = Math.max(0, Math.floor(Date.now() / 1000) - startEpoch);
+                elapsedEl.textContent = formatDurationCompact(elapsed);
+                // 单行只放紧凑写法，完整说法留在 title 里
+                const etaText = box.getAttribute('data-eta-text') || '';
+                box.setAttribute(
+                    'title',
+                    '已耗时 ' + formatDuration(elapsed) + (etaText ? `；剩余约 ${etaText}（按当前速度估算，仅供参考）` : '')
+                );
             }
         });
     }
@@ -1487,7 +1615,7 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         const pct = Number(progressPct);
         if (etaEl && totalBytes > 0 && speed > 0 && isFinite(pct) && pct >= 0 && pct < 100) {
             const remaining = totalBytes * (100 - pct) / 100;
-            etaEl.textContent = formatDuration(remaining / speed);
+            etaEl.textContent = formatDurationCompact(remaining / speed);
             etaWrap.classList.remove('d-none');
         } else {
             etaWrap.classList.add('d-none');
@@ -2330,6 +2458,65 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
             refreshTasksData(true);
         } catch (e) {
             await y2aAlert('切换下载状态时出错：' + (e.message || e), { type: 'danger', title: '出错了' });
+        } finally {
+            if (!restored) restoreButton();
+        }
+    }
+
+    // --- 暂停上传 / 开始上传（全局开关，与下载开关互相独立） ---
+    function applyUploadPauseState(paused) {
+        const btn = document.getElementById('uploadPauseToggleBtn');
+        const banner = document.getElementById('uploadPausedBanner');
+        if (banner) banner.classList.toggle('d-none', !paused);
+        if (!btn) return;
+        btn.dataset.paused = paused ? '1' : '0';
+        btn.classList.toggle('btn-danger', paused);
+        btn.classList.toggle('btn-outline-danger', !paused);
+        btn.innerHTML = paused
+            ? '<i class="bi bi-play-circle"></i> <span id="uploadPauseToggleText">开始上传</span>'
+            : '<i class="bi bi-pause-circle"></i> <span id="uploadPauseToggleText">暂停上传</span>';
+    }
+
+    async function toggleUploadPause() {
+        const btn = document.getElementById('uploadPauseToggleBtn');
+        if (!btn) return;
+        const currentlyPaused = btn.dataset.paused === '1';
+        const targetPaused = !currentlyPaused;
+
+        if (targetPaused) {
+            const ok = await y2aConfirm('确定要暂停上传吗？', {
+                title: '暂停上传',
+                type: 'warning',
+                confirmText: '暂停上传',
+                detail: '正在上传的任务会自然跑完（不中断、不丢进度），之后不会开始新的上传；下载队列照常进行。恢复后排队任务会自动开始上传。'
+            });
+            if (!ok) return;
+        }
+
+        const restoreButton = setButtonBusy(btn, targetPaused ? '暂停中...' : '恢复中...');
+        let restored = false;
+        try {
+            const res = await fetch('/tasks/upload_pause', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paused: targetPaused })
+            });
+            let data = {};
+            try { data = await res.json(); } catch (e) { /* 非 JSON 响应 */ }
+            if (!res.ok || !data.success) {
+                await y2aAlert(data.message || '切换上传状态失败，请稍后重试', { type: 'warning', title: '未能切换' });
+                return;
+            }
+            restoreButton();
+            restored = true;
+            applyUploadPauseState(!!data.paused);
+            await y2aAlert(data.message, {
+                type: 'success',
+                title: data.paused ? '上传已暂停' : '上传已恢复'
+            });
+            refreshTasksData(true);
+        } catch (e) {
+            await y2aAlert('切换上传状态时出错：' + (e.message || e), { type: 'danger', title: '出错了' });
         } finally {
             if (!restored) restoreButton();
         }

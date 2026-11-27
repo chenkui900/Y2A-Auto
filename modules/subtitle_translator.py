@@ -379,7 +379,7 @@ def setup_task_logger(task_id):
         logger.setLevel(logging.INFO)
         
         # 文件处理器 - 减少文件大小以降低内存使用
-        file_handler = RotatingFileHandler(log_file, maxBytes=5242880, backupCount=3, encoding='utf-8')
+        file_handler = RotatingFileHandler(log_file, maxBytes=52428800, backupCount=20, encoding='utf-8')
         file_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
         file_handler.setFormatter(file_formatter)
         file_handler.setLevel(logging.INFO)

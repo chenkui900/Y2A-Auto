@@ -46,6 +46,23 @@ _YOUTUBE_USER_AGENT = (
     '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 )
 _INTERNAL_YT_DLP_FLAG = '--y2a-internal-yt-dlp'
+
+# YouTube 限流（"This content isn't available, try again later. The current session
+# has been rate-limited by YouTube for up to an hour"）的降密度参数。
+# 官方建议用 --sleep-requests 拉开请求间隔；这里给一个保守但不过分拖慢的默认值，
+# 可用环境变量覆盖（不必改代码）：
+#   Y2A_YTDLP_SLEEP_REQUESTS  每次 API 请求之间的等待秒数（默认 1.5）
+#   Y2A_YTDLP_SLEEP_INTERVAL  相邻视频之间的等待秒数（默认 5）
+def _env_positive_float(name: str, default: float) -> float:
+    try:
+        value = float(str(os.environ.get(name, '') or '').strip())
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 0 else default
+
+
+YOUTUBE_SLEEP_REQUESTS_SECONDS = _env_positive_float('Y2A_YTDLP_SLEEP_REQUESTS', 1.5)
+YOUTUBE_SLEEP_INTERVAL_SECONDS = _env_positive_float('Y2A_YTDLP_SLEEP_INTERVAL', 5.0)
 _YT_DLP_UNAVAILABLE_MESSAGE = '本地 yt-dlp 不可用，请重新安装依赖或重新下载完整便携包。'
 _VIDEO_OUTPUT_EXTENSIONS = frozenset({'.mp4', '.mkv', '.webm', '.avi', '.mov', '.flv', '.m4v'})
 
@@ -617,7 +634,7 @@ def setup_task_logger(task_id):
         logger.setLevel(logging.INFO)
         
         # 文件处理器
-        file_handler = RotatingFileHandler(log_file, maxBytes=10485760, backupCount=5, encoding='utf-8')
+        file_handler = RotatingFileHandler(log_file, maxBytes=52428800, backupCount=20, encoding='utf-8')
         file_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
         file_handler.setFormatter(file_formatter)
         file_handler.setLevel(logging.INFO)
@@ -1008,6 +1025,12 @@ def download_video_data(youtube_url, task_id=None, cookies_file_path=None, skip_
             '--extractor-retries', '10',  # 增加提取器重试次数
             '--fragment-retries', '10',  # 增加片段重试次数
             '--retry-sleep', '3',  # 重试间隔
+            # YouTube 风控（"rate-limited by YouTube for up to an hour"）主要看单位时间内的
+            # 请求密度。批量任务放开队列时，2 并发能在几十秒内打满，直接触发限流。
+            # 这两个参数是 yt-dlp 官方建议的降密度手段：前者管 API 请求间隔，后者管多视频间隔。
+            '--sleep-requests', str(YOUTUBE_SLEEP_REQUESTS_SECONDS),
+            '--sleep-interval', str(YOUTUBE_SLEEP_INTERVAL_SECONDS),
+            '--max-sleep-interval', str(YOUTUBE_SLEEP_INTERVAL_SECONDS + 3),
             '--ignore-errors',  # 忽略错误继续下载
             '--no-playlist',  # 不下载播放列表，仅下载单个视频
             '--user-agent', _YOUTUBE_USER_AGENT,  # 设置User-Agent

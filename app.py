@@ -15,6 +15,7 @@ import uuid
 import threading
 
 from datetime import datetime, timedelta
+from urllib.parse import urlparse
 from logging.handlers import RotatingFileHandler
 from flask import Flask, render_template, request, jsonify, redirect, url_for, flash, send_file, session, Response, stream_with_context
 from functools import wraps
@@ -1783,14 +1784,22 @@ log_file = os.path.join(log_dir, 'app.log')
 log_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
 # 文件处理器
-file_handler = RotatingFileHandler(log_file, maxBytes=10485760, backupCount=10, encoding='utf-8')
+file_handler = RotatingFileHandler(log_file, maxBytes=52428800, backupCount=20, encoding='utf-8')
 file_handler.setFormatter(log_formatter)
 file_handler.setLevel(logging.WARNING)
 
 # 控制台处理器
-console_handler = logging.StreamHandler()
+# 用非阻塞版本：控制台被点选/暂停/卡死时，只丢控制台日志，不会拖死整个服务。
+# （普通 StreamHandler 会在写控制台时持有日志锁，导致全进程假死）
+from modules.safe_logging import NonBlockingConsoleHandler, disable_console_quickedit
+console_handler = NonBlockingConsoleHandler()
 console_handler.setFormatter(log_formatter)
 console_handler.setLevel(logging.WARNING)
+# 关掉 Windows 控制台的快速编辑：避免鼠标误点窗口就冻结输出
+try:
+    disable_console_quickedit()
+except Exception:
+    pass
 # 确保Windows控制台编码正确
 if os.name == 'nt':
     import sys
@@ -1813,11 +1822,8 @@ if os.name == 'nt':
     
     # 设置环境变量
     os.environ["PYTHONIOENCODING"] = "utf-8"
-    # 为控制台处理器设置编码
-    try:
-        console_handler.setStream(codecs.getwriter('utf-8')(sys.stdout.buffer))  # type: ignore
-    except Exception:
-        pass
+    # 控制台写入由 safe_logging 的后台线程负责，它每次动态读取 sys.stdout，
+    # 因此这里只需保证 sys.stdout 本身是 UTF-8（上面已 reconfigure），无需再 setStream。
 
 # 配置根日志记录器
 root_logger = logging.getLogger()
@@ -2389,7 +2395,21 @@ def tasks_filtered_ids():
     if status_filter == 'processing':
         status_filter = processing_states
     search_keyword = (request.args.get('q') or '').strip()
-    ids = get_task_ids_filtered(status=status_filter, search=search_keyword)
+
+    # 「今日新增」筛选（与 tasks() 路由同一套时间口径）
+    created_filter = (request.args.get('created') or '').strip().lower()
+    created_after = created_before = None
+    if created_filter == 'today':
+        now_local = datetime.now()
+        today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        tomorrow_start = today_start + timedelta(days=1)
+        _fmt = "%Y-%m-%d %H:%M:%S"
+        created_after = today_start.strftime(_fmt)
+        created_before = tomorrow_start.strftime(_fmt)
+    else:
+        created_filter = ''
+
+    ids = get_task_ids_filtered(status=status_filter, search=search_keyword, created_after=created_after, created_before=created_before)
     return jsonify({'success': True, 'ids': ids, 'total': len(ids)})
 
 
@@ -2492,6 +2512,27 @@ def _human_duration(seconds) -> str:
     return f'{days} 天 {h} 小时'
 
 
+def _human_duration_compact(seconds) -> str:
+    """秒数转紧凑时长（单行展示用）：16:07 / 1:23:45 / 2天3时。
+
+    比 _human_duration 短得多，用于任务列表横向单行布局，完整说法放在 title 提示里。
+    """
+    try:
+        sec = int(float(seconds))
+    except (TypeError, ValueError):
+        return ''
+    if sec < 0:
+        sec = 0
+    days, rem = divmod(sec, 86400)
+    if days:
+        return f'{days}天{rem // 3600}时'
+    hours, rem = divmod(rem, 3600)
+    minutes, s = divmod(rem, 60)
+    if hours:
+        return f'{hours}:{minutes:02d}:{s:02d}'
+    return f'{minutes}:{s:02d}'
+
+
 def _upload_timing_info(task) -> dict | None:
     """上传中任务的「已耗时 / 预计剩余」信息；非上传中返回 None。
 
@@ -2527,9 +2568,11 @@ def _upload_timing_info(task) -> dict | None:
     return {
         'elapsed_seconds': elapsed_seconds,
         'elapsed_text': _human_duration(elapsed_seconds) if elapsed_seconds is not None else '',
+        'elapsed_compact': _human_duration_compact(elapsed_seconds) if elapsed_seconds is not None else '',
         'start_epoch': start_epoch,
         'eta_seconds': eta_seconds,
         'eta_text': _human_duration(eta_seconds) if eta_seconds else '',
+        'eta_compact': _human_duration_compact(eta_seconds) if eta_seconds else '',
     }
 
 
@@ -2555,8 +2598,22 @@ def tasks():
     # 关键词搜索：标题/URL/任务ID/上传结果（AcFun、B站投稿响应）
     search_keyword = (request.args.get('q') or '').strip()
 
+    # 「今日新增」筛选：按本地时间的今日 0 点起止过滤 created_at
+    # （与首页仪表盘 created_today 统计使用同一套时间口径）
+    created_filter = (request.args.get('created') or '').strip().lower()
+    created_after = created_before = None
+    if created_filter == 'today':
+        now_local = datetime.now()
+        today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        tomorrow_start = today_start + timedelta(days=1)
+        _fmt = "%Y-%m-%d %H:%M:%S"
+        created_after = today_start.strftime(_fmt)
+        created_before = tomorrow_start.strftime(_fmt)
+    else:
+        created_filter = ''
+
     # 传给分页函数
-    pagination_data = get_tasks_paginated(page=page, per_page=per_page, status=status_filter, search=search_keyword)
+    pagination_data = get_tasks_paginated(page=page, per_page=per_page, status=status_filter, search=search_keyword, created_after=created_after, created_before=created_before)
     
     # 页面渲染需要配置（分区推荐等）
     config = load_config()
@@ -2566,13 +2623,15 @@ def tasks():
     bilibili_partition_mapping = _build_bilibili_partition_mapping()
     
     # 构建筛选下拉框选项
-    # 「下载中」「上传中」不再单独列出来——它们都属于「进行中」，避免同一个任务
-    # 在多个筛选里重复出现；单独想看某一段时仍可用 URL 参数，但下拉只保留「进行中」。
+    # 「下载中」「上传中」单独列出（与「进行中」并存）：想看某一段流水线时直接点，
+    # 「进行中」仍保留为全部处理中状态的聚合视图。
     status_options = [
         {'value': '', 'label': '全部任务'},
         {'value': TASK_STATES['PENDING'], 'label': '等待处理'},
         {'value': TASK_STATES['READY_FOR_UPLOAD'], 'label': '准备上传'},
-        {'value': 'processing', 'label': '进行中（含上传中）'},
+        {'value': 'processing', 'label': '进行中（全部）'},
+        {'value': TASK_STATES['DOWNLOADING'], 'label': '下载中'},
+        {'value': TASK_STATES['UPLOADING'], 'label': '上传中'},
         {'value': TASK_STATES['AWAITING_REVIEW'], 'label': '等待人工审核'},
         {'value': TASK_STATES['SCHEDULED_UPLOAD'], 'label': '定时上传'},
         {'value': TASK_STATES['PAUSED'], 'label': '已暂停'},
@@ -2595,10 +2654,12 @@ def tasks():
         scheduled_count = 0
 
     try:
-        from modules.task_manager import is_download_paused
+        from modules.task_manager import is_download_paused, is_upload_paused
         download_paused = bool(is_download_paused())
+        upload_paused = bool(is_upload_paused())
     except Exception:
         download_paused = False
+        upload_paused = False
 
     # 附加每个任务的本地文件总大小（供列表显示「文件总大小」）与上传耗时信息
     for _task in pagination_data.get('tasks') or []:
@@ -2613,10 +2674,12 @@ def tasks():
         current_status_filter=display_status,
         status_options=status_options,
         current_search=search_keyword,
+        current_created_filter=created_filter,
         acfun_partition_mapping=acfun_partition_mapping,
         bilibili_partition_mapping=bilibili_partition_mapping,
         scheduled_count=scheduled_count,
-        download_paused=download_paused
+        download_paused=download_paused,
+        upload_paused=upload_paused
     )
 
 
@@ -2838,21 +2901,58 @@ def _resolve_edit_task_action(form):
     return (_default or 'save_metadata').strip().lower()
 
 
+def _sanitize_back_to_tasks(url: str) -> str:
+    """校验「返回任务列表」URL：只允许站内 /tasks 路径，防止开放重定向。"""
+    if not url:
+        return ''
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return ''
+    if parsed.scheme or parsed.netloc:
+        return ''
+    if not parsed.path.startswith('/tasks'):
+        return ''
+    return parsed.path + (('?' + parsed.query) if parsed.query else '')
+
+
+def _back_to_tasks_url() -> str:
+    """获取应返回的任务列表 URL：优先 next 参数（列表页透传的当前筛选），
+    其次 referer 中的 /tasks 地址，最后回落到全部任务。"""
+    candidate = _sanitize_back_to_tasks(request.args.get('next', ''))
+    if not candidate and request.method == 'POST':
+        candidate = _sanitize_back_to_tasks(request.form.get('next', ''))
+    if candidate:
+        return candidate
+    ref = request.referrer or ''
+    if ref:
+        try:
+            parsed = urlparse(ref)
+            candidate = _sanitize_back_to_tasks(parsed.path + (('?' + parsed.query) if parsed.query else ''))
+            if candidate:
+                return candidate
+        except Exception:
+            pass
+    return url_for('tasks')
+
+
 @app.route('/tasks/<task_id>/edit', methods=['GET', 'POST'])
 @login_required
 def edit_task(task_id):
     """任务编辑页面"""
     task = get_task(task_id)
-    
+    back_url = _back_to_tasks_url()
+
     if not task:
         flash('任务不存在', 'danger')
-        return redirect(url_for('tasks'))
-    
+        return redirect(back_url)
+
     if request.method == 'POST':
         # 主表单的隐藏字段已改名 default_action（避免与上传按钮的同名 action 冲突）。
         # 多值同名 action 时显式优先匹配 force_upload（而非取 DOM 顺序第一个）。
         action = _resolve_edit_task_action(request.form)
-        redirect_target = url_for('edit_task', task_id=task_id)
+        # 保存后回到编辑页时保留 next，确保最终「返回任务列表」仍能带回原筛选
+        redirect_target = url_for('edit_task', task_id=task_id, next=back_url) if back_url and back_url != url_for('tasks') else url_for('edit_task', task_id=task_id)
 
         if action == 'replace_cover':
             try:
@@ -2910,7 +3010,15 @@ def edit_task(task_id):
         ]
         
         if task['status'] in safe_states_to_make_uploadable:
-            update_data['status'] = TASK_STATES['READY_FOR_UPLOAD']
+            # 没有本地成品视频却置「准备上传」，上传队列会永久跳过它（队列要求有视频文件）。
+            # 这种情况退回等待处理，让流水线先把视频下下来。
+            if task_has_downloaded_video(task):
+                update_data['status'] = TASK_STATES['READY_FOR_UPLOAD']
+            else:
+                update_data['status'] = TASK_STATES['PENDING']
+                update_data['queue_priority'] = 1
+                update_data['upload_progress'] = None
+                logger.info(f"任务 {task_id} 无本地视频，保存后回到等待处理继续下载")
         
         try:
             # 确保silent参数是布尔类型
@@ -2994,6 +3102,7 @@ def edit_task(task_id):
     return render_template(
         'edit_task.html', 
         task=task, 
+        back_url=back_url,
         id_mapping=id_mapping, 
         acfun_id_mapping=acfun_id_mapping,
         bilibili_id_mapping=bilibili_id_mapping,
@@ -3033,7 +3142,10 @@ def get_task_cover(task_id):
 @app.route('/tasks/<task_id>/review')
 @login_required
 def review_task(task_id):
-    """重定向到任务编辑页面"""
+    """重定向到任务编辑页面（透传 next，保留列表筛选）"""
+    back_url = _sanitize_back_to_tasks(request.args.get('next', ''))
+    if back_url and back_url != url_for('tasks'):
+        return redirect(url_for('edit_task', task_id=task_id, next=back_url))
     return redirect(url_for('edit_task', task_id=task_id))
 
 @app.route('/tasks/add_via_extension', methods=['POST', 'OPTIONS'])
@@ -3334,15 +3446,24 @@ def start_task_route(task_id):
     except Exception as exc:
         logger.debug(f"清除任务 {task_id} 的取消标记失败: {exc}")
 
-    # 暂停下载期间不启动「还没下完」的任务：否则任务会马上被退回等待队列，看起来像按钮失灵。
-    # 已经有成品视频的任务（只差上传）不受影响。
+    # 暂停下载期间：点「开始」的任务加入绕过名单，单独放行（其余任务仍被全局暂停拦住）。
     try:
-        from modules.task_manager import is_download_paused, task_has_downloaded_video
+        from modules.task_manager import is_download_paused, task_has_downloaded_video, request_pause_bypass, clear_pause_bypass
+        clear_pause_bypass(task_id)
         if is_download_paused() and not task_has_downloaded_video(get_task(task_id)):
-            flash('下载已暂停：请先点任务列表上方的「开始下载」，再继续这个任务', 'warning')
-            return _back_to_tasks()
+            request_pause_bypass(task_id)
+            flash('下载全局暂停中：已单独启动该任务（仅此任务会下载，其余任务保持暂停）', 'info')
     except Exception as exc:
         logger.debug(f"检查暂停下载状态失败（继续按原逻辑启动）: {exc}")
+
+    # 暂停上传期间同理：单独启动的任务绕过全局上传暂停。
+    try:
+        from modules.task_manager import is_upload_paused, task_has_downloaded_video, request_pause_bypass
+        if is_upload_paused() and task_has_downloaded_video(get_task(task_id)):
+            request_pause_bypass(task_id)
+            flash('上传全局暂停中：已单独启动该任务（仅此任务会上传，其余任务保持暂停）', 'info')
+    except Exception as exc:
+        logger.debug(f"检查暂停上传状态失败（继续按原逻辑启动）: {exc}")
 
     # 获取当前配置
     config = load_config()
@@ -3472,6 +3593,15 @@ def batch_upload_tasks_route():
 
     if not task_ids:
         return jsonify({'success': False, 'message': '未选择任何任务'}), 400
+
+    # 「暂停上传」全局开关：批量上传也统一受控（在跑的不受影响，新的不入队）
+    try:
+        from modules.task_manager import is_upload_paused
+        if is_upload_paused():
+            return jsonify({'success': False,
+                            'message': '上传已暂停：请先点任务列表上方的「开始上传」，再批量上传'}), 400
+    except Exception as exc:
+        logger.debug(f"检查暂停上传状态失败（继续按原逻辑批量上传）: {exc}")
 
     config = load_config()
     valid_tasks = []
@@ -3801,7 +3931,7 @@ def batch_stop_tasks_route():
     scope = (data.get('scope') or '').strip().lower()
     task_ids = data.get('task_ids') or []
 
-    from modules.task_manager import request_task_cancel, terminate_active_process
+    from modules.task_manager import request_task_cancel, terminate_active_process, start_task_slot_watchdog
 
     stoppable_states = _stoppable_task_states()
     is_all_scope = (scope == 'all')
@@ -3838,6 +3968,8 @@ def batch_stop_tasks_route():
 
         # 1) 打取消标记——后台循环在下一个检查点会读到并退出
         request_task_cancel(task_id)
+        # 线程若卡在 SDK/子进程里不退出，宽限期后强制交还并发配额，后续任务继续跑
+        start_task_slot_watchdog(task_id)
         # 2) 若 subprocess（yt-dlp/ffmpeg）正在跑，直接 terminate
         if terminate_active_process(task_id):
             terminated_count += 1
@@ -3933,6 +4065,56 @@ def download_pause_route():
         message = '已暂停下载：当前下载会自然跑完，不再开始新的下载；上传队列照常进行'
     else:
         message = '已恢复下载：等待队列里的任务会继续从断点下载'
+    if active_count:
+        message += f'（当前 {active_count} 个任务正在运行）'
+
+    return jsonify({'success': True, 'paused': paused, 'active_count': active_count, 'message': message})
+
+
+@app.route('/tasks/upload_pause', methods=['POST'])
+@login_required
+def upload_pause_route():
+    """「暂停上传 / 开始上传」全局开关。
+
+    - 暂停：不再启动新的上传任务；已经在上传的任务会自然跑完（不打断），下载队列不受影响。
+    - 开始：恢复调度，上传队列自动补位。
+    状态持久化到 config.json 的 UPLOAD_PAUSED，重启服务后保持不变。
+    """
+    from modules.task_manager import is_upload_paused, set_upload_paused, _get_active_task_ids
+
+    payload = request.get_json(silent=True) or {}
+    target = payload.get('paused')
+    if target is None:
+        current = is_upload_paused()
+    else:
+        if isinstance(target, str):
+            current = target.strip().lower() in ('1', 'true', 'on', 'yes', '暂停')
+        else:
+            current = bool(target)
+
+    try:
+        paused = set_upload_paused(current)
+    except Exception as exc:
+        logger.error(f"切换暂停上传状态失败: {exc}")
+        return jsonify({'success': False, 'message': f'切换失败: {exc}'}), 500
+
+    # 暂停/恢复都不碰下载；恢复时立刻补一次上传队列，让排队的任务马上开始。
+    if not paused:
+        try:
+            from modules.task_manager import pump_upload_queue
+            pump_upload_queue('暂停上传开关恢复')
+        except Exception as exc:
+            logger.debug(f"恢复上传后补位队列失败（忽略）: {exc}")
+
+    try:
+        active_count = len(_get_active_task_ids() or [])
+    except Exception:
+        active_count = 0
+
+    if paused:
+        message = '已暂停上传：当前上传会自然跑完，不再开始新的上传；下载队列照常进行'
+    else:
+        message = '已恢复上传：排队中的任务会自动开始上传'
     if active_count:
         message += f'（当前 {active_count} 个任务正在运行）'
 
@@ -4077,6 +4259,15 @@ def force_upload_task_route(task_id):
     if not task_has_downloaded_video(task):
         flash('该任务还没有下载到视频文件，无法上传。请先点「继续处理」把视频下载完成。', 'warning')
         return redirect(url_for('manual_review'))
+
+    # 「暂停上传」全局开关：强制上传同样受控（在跑的不受影响，新的不启动）
+    try:
+        from modules.task_manager import is_upload_paused
+        if is_upload_paused():
+            flash('上传已暂停：请先点任务列表上方的「开始上传」，再强制上传', 'warning')
+            return redirect(url_for('manual_review'))
+    except Exception as exc:
+        logger.debug(f"检查暂停上传状态失败（继续按原逻辑强制上传）: {exc}")
 
     # 获取当前配置
     config = load_config()
@@ -4311,9 +4502,12 @@ def stop_task_route(task_id):
         flash('任务不存在', 'danger')
         return redirect(url_for('tasks'))
 
-    from modules.task_manager import request_task_cancel, terminate_active_process
+    from modules.task_manager import request_task_cancel, terminate_active_process, start_task_slot_watchdog
     request_task_cancel(task_id)
     terminated = terminate_active_process(task_id)
+    # 任务线程可能卡在 SDK/子进程里不退出：宽限期后强制交还并发配额，
+    # 让排队中的后续任务继续跑，而不是干等这个任务被恢复。
+    start_task_slot_watchdog(task_id)
 
     update_task(
         task_id,
@@ -4343,12 +4537,14 @@ def pause_task_route(task_id):
         flash(f'当前任务状态为 {task_status_display(task["status"])}，无法暂停', 'warning')
         return _back_to_tasks()
 
-    from modules.task_manager import request_task_cancel, request_task_pause, terminate_active_process
+    from modules.task_manager import request_task_cancel, request_task_pause, terminate_active_process, start_task_slot_watchdog
 
     # 先打暂停标记再发取消信号：后台线程收尾时据此落「已暂停」而不是「失败」
     request_task_pause(task_id)
     request_task_cancel(task_id)
     terminated = terminate_active_process(task_id)
+    # 线程若卡在 SDK/子进程里不退出，宽限期后强制交还并发配额，后续任务继续跑
+    start_task_slot_watchdog(task_id)
 
     # 立刻改状态让界面即时反馈；后台线程收尾时会看到暂停标记，落到同一状态
     update_task(

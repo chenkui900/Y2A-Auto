@@ -57,6 +57,9 @@ DEFAULT_CONFIG = {
     # 任务列表「暂停下载」开关的持久化状态：True 时不再启动新的下载（在跑的下载会自然跑完），
     # 重启服务后保持暂停，避免一重启就又满速下载。
     "DOWNLOAD_PAUSED": False,
+    # 任务列表「暂停上传」开关的持久化状态：True 时不再启动新的上传（在跑的上传会自然跑完），
+    # 下载调度不受影响；重启服务后保持暂停。
+    "UPLOAD_PAUSED": False,
     # 主动消息推送
     "NOTIFY_ENABLED": False,
     "NOTIFY_EVENT_TASK_ADDED": True,

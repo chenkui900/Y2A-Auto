@@ -23,6 +23,9 @@ def configure_bilibili_runtime() -> bool:
         impersonate = os.environ.get("BILIBILI_IMPERSONATE", "chrome131").strip()
         if impersonate:
             request_settings.set("impersonate", impersonate)
+        # B 站为国内站点，SDK 强制直连：不读取 http(s)_proxy 等环境变量，
+        # 避免本机代理/VPN 对上传 CDN 的 TLS 拦截（curl 60 证书过期 / curl 92 / curl 28）
+        request_settings.set("trust_env", False)
         _INITIALIZED = True
         _LAST_ERROR = None
         return True

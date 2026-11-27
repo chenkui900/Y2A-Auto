@@ -24,11 +24,15 @@ BILIBILI_DESCRIPTION_LIMIT = 2000
 # 单个 HTTP 请求默认超时的兜底值（秒）。
 # 不强制使用，仅在 bili_sdk 暴露全局超时设置时尽量应用。
 # 真正的 30s 是 curl_cffi 的默认值，需要在 SDK 内部显式传 timeout 才能改大。
-DEFAULT_BILIBILI_HTTP_TIMEOUT_SECONDS = 120.0
+# 默认调到 300s：B站上传 CDN 在某些网络下只有 0.3~0.8 Mbps，
+# 单分块 10MB 需要 2~4 分钟，120s 必然超时，任务会一直“上传中 0.0%”。
+DEFAULT_BILIBILI_HTTP_TIMEOUT_SECONDS = float(
+    os.environ.get("BILIBILI_UPLOAD_HTTP_TIMEOUT", "300")
+)
 
 # 整个上传流程整体重试的次数（不含首次）。
 # 只在识别到 curl (28) / Timeout 类错误时重试；业务错误（分区非法等）不重试。
-BILIBILI_UPLOAD_MAX_RETRIES = int(os.environ.get("BILIBILI_UPLOAD_MAX_RETRIES", "2"))
+BILIBILI_UPLOAD_MAX_RETRIES = int(os.environ.get("BILIBILI_UPLOAD_MAX_RETRIES", "4"))
 # 重试前的等待秒数，按 attempt 指数退避。
 BILIBILI_UPLOAD_RETRY_BASE_DELAY = float(
     os.environ.get("BILIBILI_UPLOAD_RETRY_BASE_DELAY", "5")
@@ -45,7 +49,7 @@ def setup_task_logger(task_id):
     if not logger.handlers:
         logger.setLevel(logging.INFO)
         file_handler = RotatingFileHandler(
-            log_file, maxBytes=10485760, backupCount=5, encoding="utf-8"
+            log_file, maxBytes=52428800, backupCount=20, encoding="utf-8"
         )
         file_formatter = logging.Formatter(
             "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -202,6 +206,105 @@ def _bilibili_406_hint() -> str:
         "bilibili上传被 preupload 接口返回 406 拒绝。"
         "这通常是 B 站风控导致，可能与 Cookie/buvid 状态、服务器 IP 环境或网络指纹有关。"
         "已启用 curl_cffi 浏览器指纹伪装；如仍失败，请重新扫码登录或更换网络环境后重试。"
+    )
+
+
+# --- preupload 406 / 限流（21186、429）全局冷却与提交节流 ---
+# B 站风控按账号/IP 生效：一个任务命中 406 时，并发的其他任务大概率也会被拒。
+# 命中后设置全局冷却窗口，期间所有上传尝试先等待再发起 preupload，
+# 避免多任务风暴式重试加深风控。406/限流都属于间歇性拒绝（与成功交替出现），
+# 因此把它们归入可重试错误而不是直接判任务失败。
+_PREUPLOAD_406_COOLDOWN_SECONDS = float(
+    os.environ.get("BILIBILI_406_COOLDOWN_SECONDS", "75") or 75
+)
+_PREUPLOAD_406_COOLDOWN_MAX_SECONDS = float(
+    os.environ.get("BILIBILI_406_COOLDOWN_MAX_SECONDS", "600") or 600
+)
+_PREUPLOAD_406_MAX_WAIT_SECONDS = max(180.0, _PREUPLOAD_406_COOLDOWN_SECONDS * 2)
+_PREUPLOAD_406_COOLDOWN_UNTIL = [0.0]
+# 连续命中 406 的次数（成功上传一次即清零），用于指数退避冷却
+_PREUPLOAD_406_STREAK = [0]
+# 两次投稿（preupload 发起）之间的全局最小间隔，缓解 21186「投稿频率过快」
+_PREUPLOAD_MIN_INTERVAL_SECONDS = float(
+    os.environ.get("BILIBILI_PREUPLOAD_MIN_INTERVAL", "12") or 12
+)
+_LAST_PREUPLOAD_TS = [0.0]
+
+_RATE_LIMIT_COOLDOWN_SECONDS = {
+    21186: 20.0,   # 「投稿频率过快，请稍等2秒」——短冷却即可
+    429: 60.0,     # HTTP 429 限流——冷却更久
+}
+
+
+def _mark_preupload_406_cooldown() -> tuple:
+    """连续命中 406 时按 2 的幂指数退避，封顶 _PREUPLOAD_406_COOLDOWN_MAX_SECONDS。"""
+    _PREUPLOAD_406_STREAK[0] += 1
+    backoff = min(
+        _PREUPLOAD_406_COOLDOWN_SECONDS * (2 ** (_PREUPLOAD_406_STREAK[0] - 1)),
+        _PREUPLOAD_406_COOLDOWN_MAX_SECONDS,
+    )
+    until = time.time() + backoff
+    _PREUPLOAD_406_COOLDOWN_UNTIL[0] = max(_PREUPLOAD_406_COOLDOWN_UNTIL[0], until)
+    return until, backoff
+
+
+def _reset_preupload_406_streak():
+    _PREUPLOAD_406_STREAK[0] = 0
+
+
+def _mark_rate_limit_cooldown(exc: Exception) -> tuple:
+    code = _extract_response_code_from_exception(exc)
+    text = _compact_exception_text(str(exc))
+    backoff = _RATE_LIMIT_COOLDOWN_SECONDS.get(code, 30.0)
+    if code not in _RATE_LIMIT_COOLDOWN_SECONDS:
+        if "21186" in text or "频率过快" in text:
+            backoff = _RATE_LIMIT_COOLDOWN_SECONDS[21186]
+        elif "429" in text:
+            backoff = _RATE_LIMIT_COOLDOWN_SECONDS[429]
+    until = time.time() + backoff
+    _PREUPLOAD_406_COOLDOWN_UNTIL[0] = max(_PREUPLOAD_406_COOLDOWN_UNTIL[0], until)
+    return until, backoff
+
+
+def _wait_preupload_406_cooldown(log: Callable[[str], None]) -> float:
+    wait = _PREUPLOAD_406_COOLDOWN_UNTIL[0] - time.time()
+    if wait <= 0:
+        return 0.0
+    wait = min(wait, _PREUPLOAD_406_MAX_WAIT_SECONDS)
+    log(f"存在 bilibili 风控/限流冷却窗口，等待 {wait:.0f}s 后再尝试上传")
+    time.sleep(wait)
+    return wait
+
+
+def _wait_preupload_min_interval(log: Callable[[str], None]) -> float:
+    """全局两次投稿之间的最小间隔保护，缓解 21186「投稿频率过快」。"""
+    interval = _PREUPLOAD_MIN_INTERVAL_SECONDS
+    if interval <= 0:
+        return 0.0
+    now = time.time()
+    wait = _LAST_PREUPLOAD_TS[0] + interval - now
+    if wait > 0:
+        if wait > 2.0:
+            log(f"两次投稿最小间隔保护：等待 {wait:.0f}s 后再发起 preupload")
+        time.sleep(wait)
+    _LAST_PREUPLOAD_TS[0] = time.time()
+    return max(0.0, wait)
+
+
+def _is_bilibili_rate_limit_error(exc: Exception) -> bool:
+    """识别 B 站投稿限流：21186「频率过快」与 HTTP 429。"""
+    if exc is None:
+        return False
+    code = _extract_response_code_from_exception(exc)
+    if code in (21186, 429):
+        return True
+    text = _compact_exception_text(str(exc))
+    low = text.lower()
+    return (
+        "21186" in text
+        or "频率过快" in text
+        or "状态码：429" in text
+        or "status code: 429" in low
     )
 
 
@@ -370,7 +473,11 @@ class BilibiliUploader:
         total_attempts = BILIBILI_UPLOAD_MAX_RETRIES + 1
         for attempt in range(total_attempts):
             try:
-                return self._do_upload_once(
+                # 若其他任务刚命中 406/限流，先等全局冷却窗口过去
+                _wait_preupload_406_cooldown(self.log)
+                # 两次投稿之间的全局最小间隔，缓解 21186「投稿频率过快」
+                _wait_preupload_min_interval(self.log)
+                result = self._do_upload_once(
                     video_file_path=video_file_path,
                     cover_file_path=cover_file_path,
                     title=title,
@@ -382,23 +489,28 @@ class BilibiliUploader:
                     title_limit=title_limit,
                     description_limit=description_limit,
                 )
+                # 投稿成功：清零 406 连续命中计数，冷却回到基准值
+                if isinstance(result, tuple) and result[0] is True:
+                    _reset_preupload_406_streak()
+                return result
             except _BilibiliRetryableError as retry_exc:
                 last_error = str(retry_exc)
                 if attempt >= BILIBILI_UPLOAD_MAX_RETRIES:
                     self.log(
-                        f"bilibili上传超时，已达到最大重试次数 "
+                        f"bilibili上传可重试错误已达到最大重试次数 "
                         f"({attempt + 1}/{total_attempts})，放弃：{last_error}"
                     )
                     break
+                # 406/限流已各自设置全局冷却，这里只补一个基础退避
                 delay = _retry_delay_seconds(attempt)
                 self.log(
-                    f"bilibili上传超时（{attempt + 1}/{total_attempts}），"
+                    f"bilibili上传可重试错误（{attempt + 1}/{total_attempts}），"
                     f"{delay:.1f}s 后整体重试：{last_error}"
                 )
                 if progress_callback:
                     try:
                         progress_callback(
-                            f"上传超时，{int(delay)}s 后整体重试 "
+                            f"上传重试中，{int(delay)}s 后重试 "
                             f"({attempt + 1}/{BILIBILI_UPLOAD_MAX_RETRIES})"
                         )
                     except Exception:
@@ -410,10 +522,11 @@ class BilibiliUploader:
 
         # 所有重试都用尽
         hint = (
-            "bilibili 上传过程中出现网络超时（curl: (28)），已自动整体重试仍失败。"
+            "bilibili 上传过程中出现可重试错误（网络超时 curl: (28) 或 preupload 406 风控），"
+            "已自动整体重试仍失败。"
             "请检查服务器到 B 站上传 CDN 的网络连通性与稳定性；"
-            "若网络本身没问题，可尝试在 bili_sdk 内部显式增大请求超时，"
-            "或更换网络环境/代理后重试。"
+            "若持续命中 406，可能是 B 站对该账号/IP 的风控加深，"
+            "可尝试重新扫码登录或更换网络环境后重试。"
         )
         return False, f"bilibili上传异常: {hint} 最近一次错误：{last_error or '未知'}"
 
@@ -653,8 +766,25 @@ class BilibiliUploader:
                     f"bilibili上传超时: {_format_bilibili_exception(e)}", cause=e
                 )
             pretty_error = _format_bilibili_exception(e)
+            if _is_bilibili_rate_limit_error(e):
+                until, backoff = _mark_rate_limit_cooldown(e)
+                self.log(
+                    f"bilibili 命中投稿限流（{pretty_error}），全局冷却 {backoff:.0f}s "
+                    f"至 {time.strftime('%H:%M:%S', time.localtime(until))}；本次上传将自动重试"
+                )
+                raise _BilibiliRetryableError(
+                    f"bilibili 投稿限流: {pretty_error}", cause=e
+                )
             if _is_bilibili_http_406(e):
-                pretty_error = _bilibili_406_hint()
+                until, backoff = _mark_preupload_406_cooldown()
+                self.log(
+                    f"bilibili preupload 命中 406 风控（连续第 "
+                    f"{_PREUPLOAD_406_STREAK[0]} 次），全局冷却 {backoff:.0f}s 至 "
+                    f"{time.strftime('%H:%M:%S', time.localtime(until))}；本次上传将自动重试"
+                )
+                raise _BilibiliRetryableError(
+                    f"bilibili preupload 406 风控拒绝: {pretty_error}", cause=e
+                )
             self.log(f"bilibili上传异常: {pretty_error}")
             return False, f"bilibili上传异常: {pretty_error}"
         except Exception as e:
@@ -662,11 +792,29 @@ class BilibiliUploader:
                 raise _BilibiliRetryableError(
                     f"bilibili上传超时: {_compact_exception_text(str(e))}", cause=e
                 )
-            if _is_bilibili_http_406(e):
-                hint = _bilibili_406_hint()
-                self.log(f"bilibili上传异常: {hint}")
+            if _is_bilibili_rate_limit_error(e):
+                until, backoff = _mark_rate_limit_cooldown(e)
+                self.log(
+                    f"bilibili 命中投稿限流，全局冷却 {backoff:.0f}s 至 "
+                    f"{time.strftime('%H:%M:%S', time.localtime(until))}；本次上传将自动重试"
+                )
                 self.log(traceback.format_exc())
-                return False, f"bilibili上传异常: {hint}"
+                raise _BilibiliRetryableError(
+                    f"bilibili 投稿限流: {_compact_exception_text(str(e))}",
+                    cause=e,
+                )
+            if _is_bilibili_http_406(e):
+                until, backoff = _mark_preupload_406_cooldown()
+                self.log(
+                    f"bilibili preupload 命中 406 风控（连续第 "
+                    f"{_PREUPLOAD_406_STREAK[0]} 次），全局冷却 {backoff:.0f}s 至 "
+                    f"{time.strftime('%H:%M:%S', time.localtime(until))}；本次上传将自动重试"
+                )
+                self.log(traceback.format_exc())
+                raise _BilibiliRetryableError(
+                    f"bilibili preupload 406 风控拒绝: {_compact_exception_text(str(e))}",
+                    cause=e,
+                )
             self.log(f"bilibili上传异常: {_compact_exception_text(str(e))}")
             self.log(traceback.format_exc())
             return False, f"bilibili上传异常: {_compact_exception_text(str(e))}"

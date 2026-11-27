@@ -118,9 +118,11 @@ class ActiveStateTests(unittest.TestCase):
         config = _config(RATE_LIMIT_TIME_ENABLED=True,
                          RATE_LIMIT_START_TIME='09:00', RATE_LIMIT_END_TIME='18:00')
         self.assertTrue(rl.is_rate_limit_active(config, self.NOON))
-        self.assertIsNone(rl.get_download_limit(config))
+        # 必须显式传 now：不传会取真实时钟，白天跑这条断言会假失败
+        self.assertEqual(rl.get_download_limit(config, now=self.NOON), 1024 ** 2)
         # 凌晨不在 [09:00, 18:00) 内
         self.assertFalse(rl.is_rate_limit_active(config, self.EARLY))
+        self.assertIsNone(rl.get_download_limit(config, now=self.EARLY))
 
 
 class SettingsUiTests(unittest.TestCase):

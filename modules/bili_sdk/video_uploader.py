@@ -10,6 +10,7 @@ import time
 import base64
 import re
 import asyncio
+import logging
 from enum import Enum
 from typing import List, Union, Optional
 from copy import copy, deepcopy
@@ -27,6 +28,7 @@ from .exceptions.NetworkException import NetworkException
 from .exceptions.ResponseCodeException import ResponseCodeException
 
 _API = get_api("video_uploader")
+logger = logging.getLogger(__name__)
 
 # 可选的分块限速钩子：由上层（modules.rate_limiter）提供，SDK 独立使用时为 None。
 try:  # pragma: no cover - 取决于宿主工程结构
@@ -79,13 +81,84 @@ with open(
 
 # 线路域名可解析性缓存：{host: bool}，避免每次换线都做一次 DNS 查询
 _LINE_HOST_CACHE = {}
+# 线路 TLS 证书校验缓存：{host: (ok, expire_ts)}。证书过期/不受信的线路一律不选，
+# 否则分块上传必然以 `curl: (60) SSL certificate problem: certificate has expired` 失败。
+# 注意：只有「证书确实无效」才长期缓存；超时/DNS 抖动等临时性失败必须短 TTL，
+# 否则一次网络拥塞就会把可用线路永久拉黑，导致所有上传直接失败。
+_LINE_TLS_CACHE = {}
+# 临时性失败（超时、连接被重置、DNS 抖动）的缓存有效期（秒）
+_LINE_TLS_SOFT_TTL = 45.0
+# 证书确实无效（verify 失败）的缓存有效期（秒），证书不会分钟级自愈，给长一点
+_LINE_TLS_HARD_TTL = 1800.0
+
+
+def _line_host(line: dict) -> str:
+    url = str((line or {}).get("probe_url", ""))
+    return url.split("//", 1)[-1].split("/", 1)[0]
+
+
+def _line_tls_ok(line: dict, timeout: float = 15.0) -> bool:
+    """线路域名的 TLS 证书是否有效（过期证书直接判死，避免整条上传链反复失败）。
+
+    只有「证书确实无效」才长期缓存；超时/连接中断等临时性失败只做短 TTL 缓存，
+    并且会立即重试一次，以免网络拥塞时把唯一可用线路误判为不可用。
+    """
+    host = _line_host(line)
+    if not host:
+        return False
+    now = time.time()
+    cached = _LINE_TLS_CACHE.get(host)
+    if cached and cached[1] > now:
+        return cached[0]
+
+    def _check(host: str) -> tuple:
+        """返回 (ok, 是否证书层面的硬失败)"""
+        import ssl
+        import socket
+        try:
+            import certifi  # 与 curl_cffi 使用同一套 CA
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            ctx = ssl.create_default_context()
+        try:
+            with socket.create_connection((host, 443), timeout=timeout) as sock:
+                with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                    cert = ssock.getpeercert() or {}
+                    return bool(cert), False
+        except ssl.SSLCertVerificationError:
+            return False, True
+        except ssl.SSLError:
+            # 握手失败（可能被中间设备干扰），按临时失败处理
+            return False, False
+
+    ok, hard = False, False
+    last_err = None
+    for attempt in (1, 2):
+        try:
+            ok, hard = _check(host)
+            if ok:
+                break
+            if hard:
+                break
+        except Exception as e:
+            last_err = e
+            ok, hard = False, False
+        if attempt == 1:
+            time.sleep(1.0)
+
+    if not ok:
+        detail = f"{type(last_err).__name__}: {last_err}" if last_err else "证书或握手校验未通过"
+        logger.warning(f"[B站上传线路] {host} 校验失败，跳过该线路: {detail}")
+
+    ttl = _LINE_TLS_HARD_TTL if hard else _LINE_TLS_SOFT_TTL
+    _LINE_TLS_CACHE[host] = (ok, time.time() + ttl)
+    return ok
 
 
 def _line_host_resolvable(line: dict) -> bool:
     """线路域名在当前网络是否可解析（解析不到就别切过去，否则必然 Could not resolve host）。"""
     try:
-        url = str((line or {}).get("probe_url", ""))
-        host = url.split("//", 1)[-1].split("/", 1)[0]
+        host = _line_host(line)
         if not host:
             return False
         if host in _LINE_HOST_CACHE:
@@ -102,18 +175,18 @@ def _line_host_resolvable(line: dict) -> bool:
         return False
 
 
-async def _probe() -> dict:
-    """
-    测试所有线路
-
-    测速网页 https://member.bilibili.com/preupload?r=ping
-    """
-    # api = _API["probe"]
-    # info = await Api(**api).update_params(r="probe").result # 不实时获取线路直接用 LINES_INFO
+async def _probe_pass(tls_timeout: float) -> tuple:
+    """跑一轮线路探测，返回 (最快线路, 最快耗时, 通过网关的线路数, 总线路数)。"""
     min_cost, fastest_line = 30, None
-    legacy_timeout = request_settings.get_timeout()
-    request_settings.set_timeout(30) # 测试时设置为 30
+    gated = 0
+    total = 0
     for line in LINES_INFO.values():
+        total += 1
+        # 证书过期/不受信的线路先排除：这类线路探测也可能通，但上传分块必然 (60) 失败
+        if not await asyncio.to_thread(_line_tls_ok, line, tls_timeout):
+            logger.warning(f"[B站上传线路] {line.get('upcdn')} 证书/连通性校验未通过，跳过")
+            continue
+        gated += 1
         # 网络抖动时每条线路探测重试一次，全部失败才判定该线路不可用
         best_cost = None
         for attempt in (1, 2):
@@ -134,13 +207,35 @@ async def _probe() -> dict:
                     continue
         if best_cost is not None and best_cost < min_cost:
             min_cost, fastest_line = best_cost, line
-    request_settings.set_timeout(legacy_timeout)
+    return fastest_line, min_cost, gated, total
+
+
+async def _probe() -> dict:
+    """
+    测试所有线路
+
+    测速网页 https://member.bilibili.com/preupload?r=ping
+    """
+    legacy_timeout = request_settings.get_timeout()
+    request_settings.set_timeout(30) # 测试时设置为 30
+    try:
+        fastest_line, min_cost, gated, total = await _probe_pass(15.0)
+        if fastest_line is None and gated == 0:
+            # 所有线路都在 TLS 网关就被否掉：很可能是网络拥塞导致握手超时被误判。
+            # 清掉缓存后放大超时再试一轮，避免"一条都不可用"的假死。
+            logger.warning("[B站上传线路] 全部线路未通过 TLS 校验，清空缓存并以更长超时重试一轮")
+            _LINE_TLS_CACHE.clear()
+            await asyncio.sleep(2)
+            fastest_line, min_cost, gated, total = await _probe_pass(30.0)
+    finally:
+        request_settings.set_timeout(legacy_timeout)
     if fastest_line is None:
         # 全部线路探测失败：给出可读的错误，而不是让调用方拿到 None
         raise RuntimeError(
             "所有B站上传线路探测失败（upos-*.bilivideo.com 均不可达），"
             "请检查本机网络、防火墙或运营商对B站上传CDN的连通性后重试"
         )
+    logger.info(f"[B站上传线路] 选用 {fastest_line.get('upcdn')}（{_line_host(fastest_line)}，耗时 {min_cost:.2f}s）")
     return fastest_line
 
 
@@ -152,7 +247,22 @@ async def _choose_line(line: Lines) -> dict:
         line_info = LINES_INFO.get(line.value)
         if line_info is not None:
             return line_info
-    return await _probe()
+    try:
+        return await _probe()
+    except RuntimeError:
+        # 探测全失败但网络可能只是抖动：回退到第一个「域名可解析且证书有效」的国内线路，
+        # 让后续分块重试机制去处理，而不是直接放弃上传。
+        for name in ("bda2", "bldsa", "ws", "qn"):
+            candidate = LINES_INFO.get(name)
+            if not candidate:
+                continue
+            if not _line_host_resolvable(candidate):
+                continue
+            if not await asyncio.to_thread(_line_tls_ok, candidate):
+                continue
+            logger.warning(f"[B站上传线路] 探测全失败，回退到 {name}（{_line_host(candidate)}）")
+            return candidate
+        raise
 
 
 class VideoUploaderPage:
@@ -845,6 +955,19 @@ class VideoUploader(AsyncEvent):
             self.dispatch(VideoUploaderEvents.PREUPLOAD_FAILED.value, {"page": page})
             raise ApiException(json.dumps(preupload))
 
+        # 上行链路抖动时，一个 8~10MB 的分块一旦卡住就要等满 HTTP 超时才重试，
+        # 单块失败代价太高。把分块压小（默认 4MB，可用 BILIBILI_UPLOAD_CHUNK_MB 覆盖），
+        # 单次失败更快重试，整体成功率明显更高。
+        try:
+            cap_mb = float(os.environ.get("BILIBILI_UPLOAD_CHUNK_MB", "4") or 4)
+        except Exception:
+            cap_mb = 4.0
+        if cap_mb > 0:
+            cap_bytes = int(cap_mb * 1024 * 1024)
+            orig_chunk = int(preupload.get("chunk_size") or 0)
+            if orig_chunk > cap_bytes:
+                preupload["chunk_size"] = cap_bytes
+
         preupload = self._switch_upload_endpoint(preupload, self.line)
         url = self._get_upload_url(preupload)
 
@@ -1154,18 +1277,30 @@ class VideoUploader(AsyncEvent):
     @staticmethod
     def _switch_upload_endpoint(preupload: dict, line: dict = None) -> dict:
         # 替换线路 endpoint
-        if line is not None and re.match(
-            r"//upos-(sz|cs)-upcdn(bda2|ws|qn)\.bilivideo\.com", preupload["endpoint"]
-        ):
-            preupload["endpoint"] = re.sub(
-                r"upcdn(bda2|qn|ws)", f'upcdn{line["upcdn"]}', preupload["endpoint"]
-            )
+        if line is not None:
+            if re.match(
+                r"//upos-(sz|cs)-upcdn(bda2|ws|qn|bldsa)\.bilivideo\.com", preupload["endpoint"]
+            ):
+                preupload["endpoint"] = re.sub(
+                    r"upcdn(bda2|qn|ws|bldsa)", f'upcdn{line["upcdn"]}', preupload["endpoint"]
+                )
+            elif re.match(r"//[A-Za-z0-9.-]*akamaized\.net", preupload["endpoint"]):
+                # B 站分配了 Akamai 海外上传域名（upos-hz-mirrorakam.akamaized.net），
+                # 境内直连大流量 PUT 会被链路掐断（curl 92 / curl 60 证书错误），
+                # 强制替换为已探测可解析的国内线路域名
+                preupload["endpoint"] = f"//upos-cs-upcdn{line['upcdn']}.bilivideo.com"
         return preupload  # tbh not needed since it is ref type
 
     @staticmethod
     def _get_upload_url(preupload: dict) -> str:
         # 上传目标 URL
-        return f'https:{preupload["endpoint"]}/{preupload["upos_uri"].removeprefix("upos://")}'
+        url = f'https:{preupload["endpoint"]}/{preupload["upos_uri"].removeprefix("upos://")}'
+        try:
+            import sys
+            print(f"[upload-url] 分块上传目标: {re.match(r'https://[^/]+', url).group(0)}", flush=True)
+        except Exception:
+            pass
+        return url
 
     async def _upload_chunk(
         self,

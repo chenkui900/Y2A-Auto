@@ -6,7 +6,7 @@
 <div class="edit-task-container" data-upload-target="{{ upload_target|default('acfun') }}">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2>编辑任务</h2>
-        <a href="{{ url_for('tasks') }}" class="btn btn-outline-secondary">返回任务列表</a>
+        <a href="{{ back_url|default(url_for('tasks')) }}" class="btn btn-outline-secondary">返回任务列表</a>
     </div>
     
     {% if task %}
@@ -57,6 +57,7 @@
                             当前生效文件: {{ current_cover_filename or '未检测到封面文件' }}
                         </div>
                         <form method="post" action="{{ url_for('edit_task', task_id=task.id) }}" enctype="multipart/form-data" class="mb-2">
+                            <input type="hidden" name="next" value="{{ back_url if back_url and back_url != url_for('tasks') else '' }}">
                             <input type="hidden" name="action" value="replace_cover">
                             <label for="cover_file" class="form-label">更换视频封面</label>
                             <input class="form-control" type="file" id="cover_file" name="cover_file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" required>
@@ -67,6 +68,7 @@
                         </form>
 
                         <form method="post" action="{{ url_for('edit_task', task_id=task.id) }}">
+                            <input type="hidden" name="next" value="{{ back_url if back_url and back_url != url_for('tasks') else '' }}">
                             <input type="hidden" name="action" value="restore_cover">
                             <button type="submit" class="btn btn-sm btn-outline-secondary" {% if not (has_original_cover_backup and is_custom_cover_active) %}disabled{% endif %}>
                                 <i class="bi bi-arrow-counterclockwise me-1"></i>恢复原封面
@@ -173,6 +175,7 @@
             <!-- 右侧编辑表单 -->
             <div class="col-md-8">
                 <form method="post" action="{{ url_for('edit_task', task_id=task.id) }}" id="task-edit-form">
+                    <input type="hidden" name="next" value="{{ back_url if back_url and back_url != url_for('tasks') else '' }}">
                     <input type="hidden" name="default_action" value="save_metadata">
                     <div class="card mb-4">
                         <div class="card-header">
@@ -336,7 +339,7 @@
                                 <i class="bi bi-cloud-upload me-1"></i> 上传到{{ '双平台' if (upload_target|default('acfun')) == 'both' else ('bilibili' if (upload_target|default('acfun')) == 'bilibili' else 'AcFun') }}
                             </button>
                         </div>
-                        <a href="{{ url_for('tasks') }}" class="btn btn-outline-secondary">取消</a>
+                        <a href="{{ back_url|default(url_for('tasks')) }}" class="btn btn-outline-secondary">取消</a>
                     </div>
                     
                     <div class="mt-3">
@@ -354,7 +357,7 @@
         </div>
     {% else %}
         <div class="alert alert-danger">
-            未找到任务信息，请返回<a href="{{ url_for('tasks') }}">任务列表</a>重新选择。
+            未找到任务信息，请返回<a href="{{ back_url|default(url_for('tasks')) }}">任务列表</a>重新选择。
         </div>
     {% endif %}
 </div>
@@ -502,6 +505,48 @@
         
         updateTagsDisplay();
     });
+
+    // 保留任务列表筛选：把列表页透传的 next 存进 sessionStorage，
+    // 并在所有返回链接与表单里透传，保存后仍能回到原筛选。
+    (function keepTaskListFilter() {
+        const STORAGE_KEY = 'y2a_tasks_back_url_v1';
+        function sanitize(u) {
+            if (!u) return '';
+            try {
+                const parsed = new URL(u, window.location.origin);
+                if (parsed.origin !== window.location.origin) return '';
+                if (!parsed.pathname.startsWith('/tasks')) return '';
+                if (/^\/tasks\/[^/]+/.test(parsed.pathname)) return '';   // 排除单个任务/编辑页
+                return parsed.pathname + parsed.search;
+            } catch (e) { return ''; }
+        }
+        function resolveBackUrl() {
+            const fromQuery = sanitize(new URLSearchParams(window.location.search).get('next'));
+            if (fromQuery) { try { sessionStorage.setItem(STORAGE_KEY, fromQuery); } catch (e) {} return fromQuery; }
+            let stored = '';
+            try { stored = sanitize(sessionStorage.getItem(STORAGE_KEY)); } catch (e) {}
+            if (stored) return stored;
+            const ref = sanitize(document.referrer);
+            if (ref) { try { sessionStorage.setItem(STORAGE_KEY, ref); } catch (e) {} return ref; }
+            return '';
+        }
+        const backUrl = resolveBackUrl();
+        if (!backUrl) return;
+
+        document.querySelectorAll('a[href="/tasks"], a[href^="/tasks?"]').forEach(function (a) {
+            if (/^\/tasks\/[^/]+/.test(a.getAttribute('href'))) return;
+            a.setAttribute('href', backUrl);
+        });
+        document.querySelectorAll('form').forEach(function (form) {
+            if (!form.querySelector('input[name="next"]')) {
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = 'next';
+                input.value = backUrl;
+                form.appendChild(input);
+            }
+        });
+    })();
 </script>
 {% endblock %}
 

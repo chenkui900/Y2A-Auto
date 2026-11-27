@@ -6,68 +6,69 @@
                onchange="handleCheckboxChange(this)" {% if task.id in selected_task_ids %}checked{% endif %}>
     </td>
 
-    <!-- 2. 视频标题 (自适应占据剩余宽度) -->
+    <!-- 2. 视频标题（单行横排：封面 + 标题 + 原片名 + 文件大小） -->
     <td class="col-title">
-        <div class="d-flex align-items-start gap-2">
+        <div class="d-flex align-items-center gap-2" style="min-width: 0;">
             {% if task.cover_path_local %}
             <div class="flex-shrink-0 d-none d-lg-block">
-                <img src="{{ url_for('get_task_cover', task_id=task.id) }}" alt="cover" class="rounded" style="width: 80px; height: 45px; object-fit: cover;" onerror="this.style.display='none'">
+                <img src="{{ url_for('get_task_cover', task_id=task.id) }}" alt="cover" class="rounded" style="width: 56px; height: 32px; object-fit: cover;" onerror="this.style.display='none'">
             </div>
             {% endif %}
-            
-            <div class="flex-grow-1" style="min-width: 0;">
-                <div class="title-clamp fw-bold text-dark" title="{{ task.video_title_translated or task.video_title_original or '未获取标题' }}">
-                    {{ task.video_title_translated or task.video_title_original or '未获取标题' }}
-                </div>
-                
-                {% if task.video_title_original and task.video_title_translated and task.video_title_original != task.video_title_translated %}
-                <div class="text-muted small text-truncate mt-1" title="{{ task.video_title_original }}">
-                    <i class="bi bi-youtube text-danger"></i> {{ task.video_title_original }}
-                </div>
-                {% endif %}
 
-                {% set total_size = (task.total_file_size or 0)|format_file_size %}
-                {% if total_size %}
-                <div class="text-muted small mt-1" title="任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）">
-                    <i class="bi bi-file-earmark-arrow-down"></i> 文件总大小 {{ total_size }}
-                </div>
-                {% endif %}
-            </div>
+            <span class="title-line fw-bold text-dark"
+                  title="{{ task.video_title_translated or task.video_title_original or '未获取标题' }}">
+                {{ task.video_title_translated or task.video_title_original or '未获取标题' }}
+            </span>
+
+            {% if task.video_title_original and task.video_title_translated and task.video_title_original != task.video_title_translated %}
+            <span class="text-muted small text-truncate flex-shrink-1" style="max-width: 30%;" title="原片名：{{ task.video_title_original }}">
+                <i class="bi bi-youtube text-danger"></i> {{ task.video_title_original }}
+            </span>
+            {% endif %}
+
+            {% set total_size = (task.total_file_size or 0)|format_file_size %}
+            {% if total_size %}
+            <span class="text-muted small flex-shrink-0" title="任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）">
+                <i class="bi bi-file-earmark-arrow-down"></i> {{ total_size }}
+            </span>
+            {% endif %}
         </div>
     </td>
 
-    <!-- 3. 状态 -->
-    <td class="col-status text-center">
-        <span class="badge bg-{{ task_status_color(task.status) }} task-status-badge">
-            {{ task_status_display(task.status) }}
-        </span>
-        {# 所有状态都显示已下载比例：既是重启后续跑顺序的依据，也能一眼看出这条任务下到哪了 #}
-        {% set dl_pct = (task|download_ratio * 100)|round(1) %}
-        {% if task.status == 'uploading' and task.upload_timing %}
-        <div class="small text-muted mt-1" data-upload-timing
-             data-start-epoch="{{ task.upload_timing.start_epoch or '' }}"
-             data-total-bytes="{{ task.total_file_size or 0 }}"
-             title="本次上传已耗时；剩余时间按当前上传速度估算，仅供参考">
-            已耗时 <span data-upload-elapsed>{{ task.upload_timing.elapsed_text or '—' }}</span>{% if task.upload_timing.eta_text %}<span data-upload-eta-wrap> · 剩余约 <span data-upload-eta>{{ task.upload_timing.eta_text }}</span></span>{% endif %}
-        </div>
-        {% else %}
-        <div class="small text-muted mt-1" data-task-download title="已下载比例（重启后按此比例从高到低继续）">已下载 {{ '%g'|format(dl_pct) }}%</div>
-        {% endif %}
-        {% set speed_text = task.progress_speed|format_speed %}
-        {% set is_downloading = task.status == 'downloading' %}
-        {% set is_uploading = task.status == 'uploading' %}
-        {# 有百分比或有速度就显示这一块；下载/上传开始时 SSE 会把它自动展开 #}
-        {% set show_transfer = task.upload_progress or speed_text %}
-        {% set speed_arrow = '↓' if is_downloading else '↑' %}
-        <div class="progress progress-thin mt-1 mx-auto{% if not show_transfer %} d-none{% endif %}" style="width: 80%;">
-            <div class="progress-bar progress-bar-striped progress-bar-animated" 
-                 data-pct="{{ (task.upload_progress or '')|replace('%','') }}"></div>
-        </div>
-        <div class="d-flex align-items-center justify-content-center flex-wrap gap-1 mt-1{% if not show_transfer %} d-none{% endif %}" data-task-progress-wrap>
-            <span class="small text-muted{% if not task.upload_progress %} d-none{% endif %}" data-task-progress>{{ task.upload_progress or '' }}</span>
-            <span class="task-speed {% if is_downloading %}task-speed-down{% else %}task-speed-up{% endif %}{% if not speed_text %} d-none{% endif %}"
-                  data-task-speed data-speed-direction="{{ 'down' if is_downloading else 'up' }}"
-                  title="{% if is_downloading %}实时下载速度{% else %}实时上传速度{% endif %}">{{ speed_arrow }} {{ speed_text }}</span>
+    <!-- 3. 状态（单行横排：状态徽章 + 已耗时/剩余或已下载比例 + 进度条 + 百分比 + 速度） -->
+    <td class="col-status">
+        <div class="status-line">
+            <span class="badge bg-{{ task_status_color(task.status) }} task-status-badge flex-shrink-0">
+                {{ task_status_display(task.status) }}
+            </span>
+            {# 所有状态都显示已下载比例：既是重启后续跑顺序的依据，也能一眼看出这条任务下到哪了 #}
+            {% set dl_pct = (task|download_ratio * 100)|round(1) %}
+            {% if task.status == 'uploading' and task.upload_timing %}
+            <span class="small text-muted status-timing flex-shrink-0" data-upload-timing
+                  data-start-epoch="{{ task.upload_timing.start_epoch or '' }}"
+                  data-total-bytes="{{ task.total_file_size or 0 }}"
+                  data-elapsed-text="{{ task.upload_timing.elapsed_text or '' }}"
+                  data-eta-text="{{ task.upload_timing.eta_text or '' }}"
+                  title="已耗时 {{ task.upload_timing.elapsed_text or '—' }}{% if task.upload_timing.eta_text %}；剩余时间按当前上传速度估算，仅供参考{% endif %}">
+                已耗时 <span data-upload-elapsed>{{ task.upload_timing.elapsed_compact or '—' }}</span>{% if task.upload_timing.eta_compact %}<span data-upload-eta-wrap> · 剩余约 <span data-upload-eta>{{ task.upload_timing.eta_compact }}</span></span>{% endif %}
+            </span>
+            {% else %}
+            <span class="small text-muted flex-shrink-0" data-task-download title="已下载比例（重启后按此比例从高到低继续）">已下载 {{ '%g'|format(dl_pct) }}%</span>
+            {% endif %}
+            {% set speed_text = task.progress_speed|format_speed %}
+            {% set is_downloading = task.status == 'downloading' %}
+            {# 进度块：有百分比或有速度才显示，SSE 会实时把它展开/收起 #}
+            {% set show_transfer = task.upload_progress or speed_text %}
+            <span class="status-transfer{% if not show_transfer %} d-none{% endif %}" data-task-progress-wrap>
+                <span class="progress progress-thin status-progress">
+                    <span class="progress-bar progress-bar-striped progress-bar-animated"
+                          data-pct="{{ (task.upload_progress or '')|replace('%','') }}"></span>
+                </span>
+                <span class="small text-muted text-nowrap{% if not task.upload_progress %} d-none{% endif %}" data-task-progress title="{{ task.upload_progress or '' }}">{{ task.upload_progress or '' }}</span>
+                <span class="task-speed {% if is_downloading %}task-speed-down{% else %}task-speed-up{% endif %}{% if not speed_text %} d-none{% endif %}"
+                      data-task-speed data-speed-direction="{{ 'down' if is_downloading else 'up' }}"
+                      title="{% if is_downloading %}实时下载速度{% else %}实时上传速度{% endif %}">{{ '↓' if is_downloading else '↑' }} {{ speed_text }}</span>
+            </span>
         </div>
     </td>
 
@@ -89,19 +90,19 @@
         {% endif %}
     </td>
 
-    <!-- 6. 分区 -->
-    <td class="col-partition text-center">
-        <div class="d-flex flex-column align-items-center gap-1">
+    <!-- 6. 分区（单行横排：A:xxx B:xxx 并排显示） -->
+    <td class="col-partition">
+        <div class="d-flex align-items-center justify-content-center gap-1 flex-nowrap">
             {% if task.upload_target in ['acfun', 'both'] %}
                 {% set acfun_pid = task.selected_partition_id_acfun or task.recommended_partition_id_acfun %}
                 {% if acfun_pid %}
-                    <span class="badge bg-light text-dark border">A: {{ get_partition_name(acfun_pid, 'acfun') or acfun_pid }}</span>
+                    <span class="badge bg-light text-dark border" title="AcFun 分区：{{ get_partition_name(acfun_pid, 'acfun') or acfun_pid }}">A: {{ get_partition_name(acfun_pid, 'acfun') or acfun_pid }}</span>
                 {% endif %}
             {% endif %}
             {% if task.upload_target in ['bilibili', 'both'] %}
                 {% set bili_pid = task.selected_partition_id_bilibili or task.recommended_partition_id_bilibili %}
                 {% if bili_pid %}
-                    <span class="badge bg-light text-dark border">B: {{ get_partition_name(bili_pid, 'bilibili') or bili_pid }}</span>
+                    <span class="badge bg-light text-dark border" title="bilibili 分区：{{ get_partition_name(bili_pid, 'bilibili') or bili_pid }}">B: {{ get_partition_name(bili_pid, 'bilibili') or bili_pid }}</span>
                 {% endif %}
             {% endif %}
             {% if not task.selected_partition_id_acfun and not task.recommended_partition_id_acfun and not task.selected_partition_id_bilibili and not task.recommended_partition_id_bilibili %}

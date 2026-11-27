@@ -53,8 +53,9 @@ def setup_youtube_monitor_logger():
     file_handler.setFormatter(file_formatter)
     file_handler.setLevel(logging.INFO)
     
-    # 控制台处理器
-    console_handler = logging.StreamHandler()
+    # 控制台处理器（非阻塞：控制台卡死只丢日志，不拖死线程）
+    from modules.safe_logging import NonBlockingConsoleHandler
+    console_handler = NonBlockingConsoleHandler()
     console_formatter = logging.Formatter('%(asctime)s - YouTube监控 - %(levelname)s - %(message)s')
     console_handler.setFormatter(console_formatter)
     console_handler.setLevel(logging.INFO)
@@ -1412,17 +1413,25 @@ class YouTubeMonitor:
             if not video_ids:
                 return []
             
-            # 获取视频详细信息
+            # 获取视频详细信息（videos.list 的 id 参数一次最多 50 个，超过会报
+            # "The request specifies an invalid filter parameter"，必须分批请求）
             if self.youtube is None:
                 logger.error(f"频道 {channel_id} YouTube API 对象为 None")
                 return []
-            videos_request = self.youtube.videos().list(
-                part='id,snippet,statistics,contentDetails,liveStreamingDetails',
-                id=','.join(video_ids)
-            )
-            videos_response = self._execute_with_retry(videos_request, f'videos.list (channel {channel_id})')
-            
-            videos = videos_response['items']
+            videos = []
+            batch_size = 50
+            total_batches = (len(video_ids) + batch_size - 1) // batch_size
+            for batch_index in range(total_batches):
+                batch = video_ids[batch_index * batch_size:(batch_index + 1) * batch_size]
+                videos_request = self.youtube.videos().list(
+                    part='id,snippet,statistics,contentDetails,liveStreamingDetails',
+                    id=','.join(batch)
+                )
+                videos_response = self._execute_with_retry(
+                    videos_request,
+                    f'videos.list (channel {channel_id}, batch {batch_index + 1}/{total_batches})'
+                )
+                videos.extend(videos_response['items'])
             
             # 历史搬运模式需要按时间正序排列（从最老到最新）
             channel_mode = config.get('channel_mode', 'latest')

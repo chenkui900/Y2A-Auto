@@ -13,7 +13,8 @@
         {%- set end_page = pagination.page + 2 if pagination.page + 2 < pagination.total_pages else pagination.total_pages -%}
         {%- set status_suffix = '&status=' ~ current_status_filter if current_status_filter else '' -%}
         {%- set search_suffix = '&q=' ~ (current_search | urlencode) if current_search else '' -%}
-        {%- set filter_suffix = status_suffix ~ search_suffix -%}
+        {%- set created_suffix = '&created=' ~ current_created_filter if current_created_filter else '' -%}
+        {%- set filter_suffix = status_suffix ~ search_suffix ~ created_suffix -%}
 
         <div class="pagination pagination-sm mb-0" role="list">
         {%- if pagination.has_prev -%}

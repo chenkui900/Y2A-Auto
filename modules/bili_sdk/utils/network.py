@@ -54,7 +54,12 @@ class RequestLog(AsyncEvent):
         self.logger: logging.Logger = logging.getLogger("bilibili-api-request")
         self.logger.setLevel(logging.INFO)
         if not self.logger.handlers:
-            handler = logging.StreamHandler()
+            # 非阻塞控制台输出，避免控制台卡死时阻塞上传线程
+            try:
+                from modules.safe_logging import NonBlockingConsoleHandler
+                handler = NonBlockingConsoleHandler()
+            except Exception:
+                handler = logging.StreamHandler()
             handler.setFormatter(
                 logging.Formatter(
                     "[BILIBILI_API][%(asctime)s][%(levelname)s] %(message)s"
