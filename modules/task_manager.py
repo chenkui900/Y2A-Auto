@@ -3150,12 +3150,59 @@ def _refresh_queue_positions():
         conn.close()
 
 
+# 「正在启动上传…」认领标记的最长合法停留时间：正常运行时认领到状态流转成
+# uploading 只有几秒；进程在认领后、流转前崩溃/被杀会留下永远无法被重新
+# 认领的孤儿标记（_claim_queued_task 只命中「排队等待上传配额…」前缀）。
+CLAIM_STALE_SECONDS = int(os.environ.get('UPLOAD_CLAIM_STALE_SECONDS', '600'))
+
+
+def _reclaim_stale_claimed_tasks():
+    """回收卡在「正在启动上传…」且长期无进展的孤儿认领任务。
+
+    判定条件（三者同时满足才算孤儿）：
+    1. status 仍是 ready_for_upload（正常上传会很快流转成 uploading）；
+    2. upload_progress 仍是认领标记「正在启动上传…」；
+    3. updated_at 超过阈值无任何更新，且当前进程内存里没有该任务的活动线程。
+    满足后把标记重置回「排队等待上传配额」，由同一轮 pump 重新原子认领。
+    """
+    try:
+        cutoff = (datetime.now() - timedelta(seconds=CLAIM_STALE_SECONDS)).strftime('%Y-%m-%d %H:%M:%S')
+        active_ids = _get_active_task_ids()
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT id FROM tasks WHERE status = ? AND upload_progress LIKE ? AND updated_at < ?",
+                (TASK_STATES['READY_FOR_UPLOAD'], QUEUE_STARTING_MARK + '%', cutoff)
+            ).fetchall()
+            stale = [r['id'] for r in rows if r['id'] not in active_ids]
+            if not stale:
+                return 0
+            now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            for tid in stale:
+                conn.execute(
+                    "UPDATE tasks SET upload_progress = ?, updated_at = ? WHERE id = ? AND status = ? AND upload_progress LIKE ?",
+                    (QUEUE_WAITING_MARK, now_str, tid, TASK_STATES['READY_FOR_UPLOAD'], QUEUE_STARTING_MARK + '%')
+                )
+            conn.commit()
+            logger.warning(
+                f"[上传队列] 回收 {len(stale)} 个卡在「正在启动上传…」的孤儿任务"
+                f"（超 {CLAIM_STALE_SECONDS}s 无进展）: {[t[:8] for t in stale]}"
+            )
+            return len(stale)
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.debug(f"回收孤儿认领任务失败（忽略）: {e}")
+        return 0
+
+
 def pump_upload_queue(reason='触发'):
     """把上传队列里「没有线程在跑」的任务补起来（有空闲配额时才补）。
 
     调用时机：上传结束释放配额后、任务线程收尾后、每 30 秒扫描、进程启动后。
     这样第一个任务完成或终止后，后面的任务会自动接着传，不需要再点一次。
     """
+    _reclaim_stale_claimed_tasks()
     if not _QUEUE_PUMP_LOCK.acquire(blocking=False):
         return 0
     try:
