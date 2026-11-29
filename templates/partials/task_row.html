@@ -6,7 +6,7 @@
                onchange="handleCheckboxChange(this)" {% if task.id in selected_task_ids %}checked{% endif %}>
     </td>
 
-    <!-- 2. 视频标题（单行横排：封面 + 标题 + 原片名 + 文件大小） -->
+    <!-- 2. 视频标题（单行横排：封面 + 标题 + 原片名） -->
     <td class="col-title">
         <div class="d-flex align-items-center gap-2" style="min-width: 0;">
             {% if task.cover_path_local %}
@@ -25,14 +25,19 @@
                 <i class="bi bi-youtube text-danger"></i> {{ task.video_title_original }}
             </span>
             {% endif %}
-
-            {% set total_size = (task.total_file_size or 0)|format_file_size %}
-            {% if total_size %}
-            <span class="text-muted small flex-shrink-0" title="任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）">
-                <i class="bi bi-file-earmark-arrow-down"></i> {{ total_size }}
-            </span>
-            {% endif %}
         </div>
+    </td>
+
+    <!-- 2.5 视频大小：任务本地文件总大小 -->
+    <td class="col-size text-center">
+        {% set total_size = (task.total_file_size or 0)|format_file_size %}
+        {% if total_size %}
+        <span class="text-muted small" title="任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）">
+            <i class="bi bi-file-earmark-arrow-down"></i> {{ total_size }}
+        </span>
+        {% else %}
+        <span class="text-muted small">-</span>
+        {% endif %}
     </td>
 
     <!-- 3. 状态（单行横排：状态徽章 + 已耗时/剩余或已下载比例 + 进度条 + 百分比 + 速度） -->
@@ -111,18 +116,27 @@
         </div>
     </td>
 
-    <!-- 7. 标签 -->
-    <td class="col-tags">
+    <!-- 7. 标签：只显示数量，悬停查看全部 -->
+    <td class="col-tags text-center">
         {% set tags_list = parse_json(task.tags_generated) %}
         {% if tags_list %}
-            <div class="tags-container d-flex flex-wrap gap-1">
-                {% for tag in tags_list[:5] %}
-                <span class="badge bg-secondary" title="{{ tag }}" style="font-size: 0.7rem;">{{ tag }}</span>
-                {% endfor %}
-                {% if tags_list|length > 5 %}
-                <span class="badge bg-light text-secondary border" title="更多标签">+{{ tags_list|length - 5 }}</span>
-                {% endif %}
-            </div>
+            <span class="badge bg-secondary" title="{{ tags_list|join('、') }}" style="font-size: 0.7rem;">{{ tags_list|length }} 个标签</span>
+        {% else %}
+            <span class="text-muted small">-</span>
+        {% endif %}
+    </td>
+
+    <!-- 7.5 上传ID：完成后显示 BV 号 / AC 号，可点击跳转（优先读 task.upload_id 字段） -->
+    <td class="col-uploadid text-center">
+        {% set uid = (task.upload_id or '')|trim %}
+        {% if uid %}
+            {% if uid.startswith('BV') %}
+                <a class="upload-id-link" href="https://www.bilibili.com/video/{{ uid }}" target="_blank" rel="noopener" title="bilibili 稿件 {{ uid }}，点击打开">{{ uid }}</a>
+            {% elif uid.lower().startswith('ac') %}
+                <a class="upload-id-link" href="https://www.acfun.cn/v/{{ uid }}" target="_blank" rel="noopener" title="AcFun 稿件 {{ uid }}，点击打开">{{ uid }}</a>
+            {% else %}
+                <span class="upload-id-link" title="上传ID {{ uid }}">{{ uid }}</span>
+            {% endif %}
         {% else %}
             <span class="text-muted small">-</span>
         {% endif %}

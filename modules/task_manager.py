@@ -307,6 +307,56 @@ def set_download_paused(paused, persist=True):
     return _download_paused
 
 
+# --- 下载背压：准备上传积压保护 ---
+# 目的：上传通道（单线程/低并发）比下载慢，若下载不停，ready_for_upload 会无限堆积，
+# 任务页也难以分辨哪些真正在等上传。规则：
+#   准备上传任务数 >= DOWNLOAD_BACKPRESSURE_HIGH（默认 10）→ 自动暂停下载调度
+#   （已在跑的下载自然跑完，上传不受影响）；之后等积压 < DOWNLOAD_BACKPRESSURE_LOW
+#   （默认 5）再自动恢复下载。带迟滞区间，避免在阈值附近来回抖动。
+DOWNLOAD_BACKPRESSURE_HIGH = max(1, int(os.environ.get("DOWNLOAD_READY_BACKPRESSURE_HIGH", "10") or 10))
+DOWNLOAD_BACKPRESSURE_LOW = max(0, int(os.environ.get("DOWNLOAD_READY_BACKPRESSURE_LOW", "5") or 5))
+_DOWNLOAD_BACKPRESSURE_BLOCKED = [False]
+
+
+def _count_ready_for_upload_tasks() -> int:
+    """统计当前处于 ready_for_upload 的任务数；查询失败按 0 处理（不阻断调度）。"""
+    try:
+        conn = get_db_connection()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE status = ?",
+                (TASK_STATES['READY_FOR_UPLOAD'],)
+            ).fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.debug(f"[下载背压] 统计准备上传任务数失败（按 0 处理）: {exc}")
+        return 0
+
+
+def _download_backpressure_should_block() -> tuple:
+    """根据积压数与迟滞状态判断是否暂停新下载。返回 (是否阻断, 准备上传数量)。"""
+    ready_count = _count_ready_for_upload_tasks()
+    if _DOWNLOAD_BACKPRESSURE_BLOCKED[0]:
+        if ready_count < DOWNLOAD_BACKPRESSURE_LOW:
+            _DOWNLOAD_BACKPRESSURE_BLOCKED[0] = False
+            logger.info(
+                f"[下载背压] 准备上传 {ready_count} 个（< {DOWNLOAD_BACKPRESSURE_LOW}），自动恢复下载调度"
+            )
+            return False, ready_count
+        return True, ready_count
+    if ready_count >= DOWNLOAD_BACKPRESSURE_HIGH:
+        _DOWNLOAD_BACKPRESSURE_BLOCKED[0] = True
+        logger.info(
+            f"[下载背压] 准备上传积压 {ready_count} 个（>= {DOWNLOAD_BACKPRESSURE_HIGH}），"
+            "自动暂停下载（在跑的下载会自然结束，上传不受影响；积压降回 "
+            f"< {DOWNLOAD_BACKPRESSURE_LOW} 时自动恢复）"
+        )
+        return True, ready_count
+    return False, ready_count
+
+
 # ---------------------------------------------------------------------------
 # 全局「暂停上传」开关（与「暂停下载」对称，两个通道可独立启停）
 # - 语义：已经在上传的任务自然跑完；不再启动新的上传。下载调度不受影响。
@@ -1434,6 +1484,49 @@ def init_db():
             cursor.execute("ALTER TABLE tasks ADD COLUMN source_name TEXT")
             logger.info("数据库升级：添加source_name字段（来源合集名，用于自动加入B站合集）")
             conn.commit()
+        if 'upload_id' not in columns:
+            cursor.execute("ALTER TABLE tasks ADD COLUMN upload_id TEXT")
+            logger.info("数据库升级：添加upload_id字段（上传后的稿件ID：BV号/AC号，供搜索与展示）")
+            conn.commit()
+        # upload_id 回填：从历史投稿响应 JSON 里提取 BV 号 / AC 号
+        cursor.execute("SELECT 1 FROM schema_migrations WHERE migration_key = ? LIMIT 1", ('tasks_upload_id_backfill_v1',))
+        if cursor.fetchone() is None:
+            try:
+                import json as _json
+                rows = cursor.execute(
+                    "SELECT id, bilibili_upload_response, acfun_upload_response FROM tasks "
+                    "WHERE upload_id IS NULL OR TRIM(upload_id) = ''"
+                ).fetchall()
+                updated = 0
+                for tid, bili_resp, ac_resp in rows:
+                    up_id = ''
+                    try:
+                        if bili_resp:
+                            data = _json.loads(bili_resp)
+                            if isinstance(data, dict):
+                                up_id = str(data.get('bvid') or '').strip()
+                    except Exception:
+                        pass
+                    if not up_id:
+                        try:
+                            if ac_resp:
+                                data = _json.loads(ac_resp)
+                                if isinstance(data, dict):
+                                    up_id = str(data.get('ac_number') or '').strip()
+                        except Exception:
+                            pass
+                    if up_id:
+                        cursor.execute("UPDATE tasks SET upload_id = ? WHERE id = ?", (up_id, tid))
+                        updated += 1
+                cursor.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (migration_key) VALUES (?)",
+                    ('tasks_upload_id_backfill_v1',)
+                )
+                conn.commit()
+                logger.info(f"数据库升级：upload_id 历史数据回填完成，共 {updated} 条")
+            except Exception as exc:
+                logger.warning(f"upload_id 回填失败（跳过）: {exc}")
+                conn.rollback()
         cursor.execute("PRAGMA table_info(tasks)")
         columns = [row[1] for row in cursor.fetchall()]
         cursor.execute("SELECT 1 FROM schema_migrations WHERE migration_key = ? LIMIT 1", ('tasks_partition_backfill_v1',))
@@ -1838,6 +1931,7 @@ def update_task(task_id, silent=False, suppress_notification=False, **kwargs):
         'subtitle_warning_message': 'subtitle_warning_message = ?',
         'subtitle_quality_state': 'subtitle_quality_state = ?',
         'source_name': 'source_name = ?',
+        'upload_id': 'upload_id = ?',
     }
     filtered_items = [(k, v) for k, v in kwargs.items() if k in ALLOWED_COLUMNS]
     filtered_kwargs = dict(filtered_items)
@@ -2207,14 +2301,13 @@ def get_tasks_paginated(page=1, per_page=20, status=None, search=None, created_a
             conditions.append("created_at < ?")
             params.append(created_before)
         if search and search.strip():
-            # 关键词搜索：标题/URL/任务ID/上传结果（AcFun、B站投稿响应里的 BV 号、链接等）
+            # 关键词搜索：标题/URL/任务ID/上传ID（BV号、AC号；不搜投稿响应原文）
             like = f"%{search.strip()}%"
             conditions.append(
                 "(id LIKE ? OR youtube_url LIKE ? OR video_title_original LIKE ? "
-                "OR video_title_translated LIKE ? OR acfun_upload_response LIKE ? "
-                "OR bilibili_upload_response LIKE ?)"
+                "OR video_title_translated LIKE ? OR upload_id LIKE ?)"
             )
-            params.extend([like] * 6)
+            params.extend([like] * 5)
         where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
         cursor.execute(f"SELECT COUNT(*) FROM tasks {where_clause}", params)
         total = cursor.fetchone()[0] or 0
@@ -2295,10 +2388,9 @@ def get_task_ids_filtered(status=None, search=None, created_after=None, created_
             like = f"%{search.strip()}%"
             conditions.append(
                 "(id LIKE ? OR youtube_url LIKE ? OR video_title_original LIKE ? "
-                "OR video_title_translated LIKE ? OR acfun_upload_response LIKE ? "
-                "OR bilibili_upload_response LIKE ?)"
+                "OR video_title_translated LIKE ? OR upload_id LIKE ?)"
             )
-            params.extend([like] * 6)
+            params.extend([like] * 5)
         where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
         cursor = conn.execute(f"SELECT id FROM tasks {where_clause} ORDER BY updated_at DESC", params)
         return [row[0] for row in cursor.fetchall()]
@@ -4157,6 +4249,14 @@ class TaskProcessor:
         if is_download_paused():
             logger.debug("下载已暂停：跳过本轮待处理任务启动（上传队列不受影响）")
             return
+
+        # 下载背压：准备上传积压达上限时自动暂停新下载（迟滞恢复，上传队列不受影响）
+        try:
+            backpressure_blocked, _ready_count = _download_backpressure_should_block()
+            if backpressure_blocked:
+                return
+        except Exception as e:
+            logger.debug(f"[下载背压] 判断失败（忽略，按未阻断处理）: {e}")
 
         max_concurrent = get_download_concurrency(self.config)
         if _should_reduce_concurrency():
@@ -6821,7 +6921,7 @@ class TaskProcessor:
             cancel_event = get_task_cancel_event(task_id)
             success, result = uploader.upload_video(video_file_path=video_path, cover_file_path=cover_path, title=title, description=description, tags=tags, partition_id=partition_id, original_url=original_url, original_uploader=original_uploader, original_upload_date=original_upload_date, upload_append_repost_notice=bool(self.config.get('UPLOAD_APPEND_REPOST_NOTICE', True)), task_id=task_id, cover_mode=cover_mode, cancel_event=cancel_event)
             if success:
-                update_task(task_id, status=TASK_STATES['COMPLETED'], acfun_upload_response=json.dumps(result, ensure_ascii=False))
+                update_task(task_id, status=TASK_STATES['COMPLETED'], acfun_upload_response=json.dumps(result, ensure_ascii=False), upload_id=str((result or {}).get('ac_number') or '').strip() or None)
                 try:
                     if self.config.get('DELETE_DOWNLOAD_FILES_AFTER_UPLOAD', False) and _get_task_upload_target(task) == UPLOAD_TARGET_ACFUN: delete_task_files(task_id)
                 except Exception: pass
@@ -6954,7 +7054,7 @@ class TaskProcessor:
                 if is_task_cancelled(task_id):
                     task_logger.warning("任务已被停止，但平台侧上传已完成：保持停止状态，不再标记为已完成")
                     return
-                update_task(task_id, status=TASK_STATES['COMPLETED'], bilibili_upload_response=json.dumps(result, ensure_ascii=False), upload_progress=None)
+                update_task(task_id, status=TASK_STATES['COMPLETED'], bilibili_upload_response=json.dumps(result, ensure_ascii=False), upload_progress=None, upload_id=str((result or {}).get('bvid') or '').strip() or None)
                 self._maybe_add_to_bilibili_season(task_id, result, task_logger)
                 try:
                     if self.config.get('DELETE_DOWNLOAD_FILES_AFTER_UPLOAD', False) and _get_task_upload_target(task) != UPLOAD_TARGET_ACFUN: delete_task_files(task_id)

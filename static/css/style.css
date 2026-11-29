@@ -1507,6 +1507,7 @@ html.dark .tasks-head-sticky::after {
         max-height: calc(100vh - var(--y2a-table-offset, 300px));
         max-height: calc(100dvh - var(--y2a-table-offset, 300px));
         overflow-y: auto;
+        overflow-x: auto;
         overscroll-behavior: contain;
         border: 1px solid var(--y2a-border);
         border-radius: var(--y2a-radius);

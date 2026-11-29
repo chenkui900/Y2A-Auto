@@ -169,11 +169,13 @@
                 <colgroup id="tasksColgroup">
                     <col class="col-check">
                     <col class="col-title">
+                    <col class="col-size">
                     <col class="col-status">
                     <col class="col-time">
                     <col class="col-platform">
                     <col class="col-partition">
                     <col class="col-tags">
+                    <col class="col-uploadid">
                     <col class="col-result">
                     <col class="col-actions">
                     <col class="col-failreason">
@@ -184,11 +186,13 @@
                             <input type="checkbox" class="form-check-input" id="selectAllTasks" onclick="toggleAllTasks(this)">
                         </th>
                         <th class="col-title text-center">视频标题</th>
+                        <th class="col-size text-center">视频大小</th>
                         <th class="col-status text-center">状态</th>
                         <th class="col-time text-center">更新时间</th>
                         <th class="col-platform text-center">平台</th>
                         <th class="col-partition text-center">分区</th>
                         <th class="col-tags text-center">标签</th>
+                        <th class="col-uploadid text-center">上传 ID</th>
                         <th class="col-result text-center">上传结果</th>
                         <th class="col-actions text-center">操作</th>
                         <th class="col-failreason text-center">失败原因</th>
@@ -765,8 +769,64 @@ footer.footer-tight {
 }
 .tasks-table.cw-1200 th.col-tags,
 .tasks-table.cw-1200 td.col-tags,
+.tasks-table.cw-1200 th.col-size,
+.tasks-table.cw-1200 td.col-size,
+.tasks-table.cw-1200 th.col-uploadid,
+.tasks-table.cw-1200 td.col-uploadid,
 .tasks-table.cw-1200 th.col-result,
 .tasks-table.cw-1200 td.col-result {
+    display: none;
+}
+
+/* 上传ID列：BV号/AC号 单行省略，点击跳转稿件 */
+.upload-id-link {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.72rem;
+    font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    text-decoration: none;
+    line-height: 1.5;
+}
+.upload-id-link:hover { text-decoration: underline; }
+
+/* 列宽手动拖拽：表头右缘手柄（贴内放置，避免被 th 的 overflow:hidden 裁掉） */
+.tasks-table thead th { position: relative; }
+.col-resizer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 10px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 5;
+}
+.col-resizer::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    right: 4px;
+    width: 2px;
+    border-radius: 2px;
+    background: transparent;
+    transition: background 0.15s;
+}
+.col-resizer:hover::after,
+.col-resizer.dragging::after { background: rgba(13, 110, 253, 0.55); }
+.col-resizer.dragging { background: rgba(13, 110, 253, 0.10); }
+body.col-resizing { cursor: col-resize !important; user-select: none; }
+/* 拖动时的参考竖线，跟随鼠标指示目标列边界 */
+#colDragGuide {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: rgba(13, 110, 253, 0.55);
+    z-index: 9999;
+    pointer-events: none;
     display: none;
 }
 
@@ -919,42 +979,176 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
     })();
 
     // --- 动态计算并分配表格列宽 (基于当前页面分辨率) ---
-    // 列序: check/title/status/time/platform/partition/tags/result/actions/failreason
+    // 列序: check/title/size/status/time/platform/partition/tags/uploadid/result/actions/failreason
     // 标题列不设固定宽度，自动占据剩余空间；次要列在窄屏下由 CSS 媒体查询隐藏
+    // 用户拖拽调整过的列宽保存在 localStorage（tasks_col_widths_v1），始终优先于默认值
+    const TASKS_COL_WIDTHS_KEY = 'tasks_col_widths_v1';
+    function loadSavedColWidths() {
+        try { return JSON.parse(localStorage.getItem(TASKS_COL_WIDTHS_KEY) || '{}') || {}; }
+        catch (e) { return {}; }
+    }
+
     function adjustTableColumns() {
         const table = document.getElementById('mainTasksTable');
         const colgroup = document.getElementById('tasksColgroup');
         if (!table || !colgroup) return;
 
         const cols = colgroup.querySelectorAll('col');
-        if (cols.length < 10) return;
+        if (cols.length < 12) return;
 
         const containerWidth = table.parentElement.clientWidth;
 
-        // 分辨率分档：>=1500 全列展示；1200-1499 隐藏标签列；<1200 再隐藏上传结果列
+        // 分辨率分档：>=1500 全列展示；1200-1499 隐藏标签列；<1200 再隐藏视频大小/上传ID/上传结果列
         const wide = containerWidth >= 1500;
         const compact = containerWidth < 1200;
 
         // 各固定宽度列的取值（0 表示该列被隐藏，仅兜底）
         // 横向单行布局：状态列要放下「徽章 + 已耗时/剩余 + 进度条 + 百分比 + 速度」，因此最宽；
-        // 更新时间/平台/分区/失败原因收窄；操作列保证 4 个按钮一行全部显示。
+        // 更新时间/平台/分区/视频大小/失败原因收窄；操作列保证 4 个按钮一行全部显示。
         const w = wide
-            ? { check: 40, status: 340, time: 80, platform: 56, partition: 118, tags: 104, result: 62,  actions: 168, fail: 160 }
+            ? { check: 40, size: 96,  status: 340, time: 80, platform: 56, partition: 118, tags: 104, uploadid: 120, result: 62,  actions: 168, fail: 160 }
             : (compact
-                ? { check: 40, status: 280, time: 68, platform: 48, partition: 84,  tags: 0,   result: 0,   actions: 156, fail: 140 }
-                : { check: 40, status: 320, time: 76, platform: 52, partition: 104, tags: 0,   result: 60,  actions: 164, fail: 160 });
+                ? { check: 40, size: 0,   status: 280, time: 68, platform: 48, partition: 84,  tags: 0,   uploadid: 0,   result: 0,   actions: 156, fail: 140 }
+                : { check: 40, size: 86,  status: 320, time: 76, platform: 52, partition: 104, tags: 0,   uploadid: 108, result: 60,  actions: 164, fail: 160 });
 
         // 切换表格上的响应式 class（配合 CSS 隐藏对应的 th/td 单元格）
         table.classList.toggle('cw-1500', !wide);
         table.classList.toggle('cw-1200', compact);
 
+        const savedWidths = loadSavedColWidths();
         cols.forEach((col, i) => {
-            if (i === 1) { col.style.width = 'auto'; return; } // 标题列自适应剩余宽度
-            const map = ['check', null, 'status', 'time', 'platform', 'partition', 'tags', 'result', 'actions', 'fail'];
+            if (i === 1) {
+                // 标题列：默认自适应剩余宽度；用户拖拽过则使用保存的固定宽度
+                col.style.width = savedWidths['col-title'] ? savedWidths['col-title'] + 'px' : 'auto';
+                return;
+            }
+            const map = ['check', null, 'size', 'status', 'time', 'platform', 'partition', 'tags', 'uploadid', 'result', 'actions', 'fail'];
             const key = map[i];
+            const cls = col.className || ('col-' + key);
+            if (savedWidths[cls]) { col.style.width = savedWidths[cls] + 'px'; return; } // 用户自定义优先
             col.style.width = (key && w[key]) ? w[key] + 'px' : 'auto';
         });
+
+        syncTableScrollWidth();
     }
+
+    // --- 表格总宽同步：各列固定宽合计超过容器时，让表格横向展开并出现水平滚动条 ---
+    // （拖动表头把某列拉宽后，整表可超出页面宽度横向滚动；标题列保持自适应或用户设定的最小宽度）
+    function syncTableScrollWidth() {
+        const table = document.getElementById('mainTasksTable');
+        const colgroup = document.getElementById('tasksColgroup');
+        if (!table || !colgroup) return;
+        if (!table.querySelector('thead th')) return;
+        if (table.offsetParent === null) return; // 移动端表格隐藏（卡片视图）时不处理
+
+        const containerWidth = (table.parentElement && table.parentElement.clientWidth) || 0;
+        const titleCol = colgroup.querySelector('col.col-title');
+        const titleExplicit = !!(titleCol && parseFloat(titleCol.style.width));
+        let fixedSum = 0;
+        table.querySelectorAll('thead th').forEach(th => {
+            fixedSum += th.getBoundingClientRect().width || 0;
+        });
+        // 标题列仍为自适应时，为其保留最小可读宽度（需小于默认列宽合计与常见容器的差值，避免未拖动就出滚动条）
+        const TITLE_MIN = 160;
+        const total = Math.max(containerWidth, Math.ceil(fixedSum) + (titleExplicit ? 0 : TITLE_MIN));
+        table.style.width = Math.round(total) + 'px';
+    }
+
+    // --- 列宽手动拖拽调整（拖表头右缘，持久化到 localStorage，双击手柄重置该列） ---
+    // 注意：SSE 局部刷新会整体替换 #tasksContent（连同 thead/colgroup），
+    // 因此手柄挂载抽成独立函数，在每次刷新后由 applyTasksContentHtml 重新调用。
+    let columnResizeGlobalBound = false;
+    let columnResizeDrag = null; // 当前拖拽状态，供手柄 mousedown 与全局 mousemove/mouseup 共享
+    function attachColumnResizeHandles() {
+        const table = document.getElementById('mainTasksTable');
+        const colgroup = document.getElementById('tasksColgroup');
+        if (!table || !colgroup) return;
+
+        function colClassOf(el) {
+            return [...el.classList].find(c => c.startsWith('col-')) || '';
+        }
+
+        table.querySelectorAll('thead th').forEach(th => {
+            const cls = colClassOf(th);
+            if (!cls || cls === 'col-check') return; // 复选框列不参与拖拽（标题列也可拖）
+            if (th.querySelector('.col-resizer')) return; // 已挂载过（首次加载不经过整体替换时）
+            const handle = document.createElement('div');
+            handle.className = 'col-resizer';
+            handle.title = '拖动调整列宽（双击恢复默认）';
+            th.appendChild(handle);
+
+            handle.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const col = colgroup.querySelector('col.' + cls);
+                const th = handle.closest('th');
+                if (!col || !th) return;
+                // 起始宽度优先取表头单元格实测值（col 元素在部分浏览器下 getBoundingClientRect 为 0）
+                const current = th.getBoundingClientRect().width || parseFloat(col.style.width) || 100;
+                columnResizeDrag = { col, cls, handle, startX: e.clientX, startW: current };
+                handle.classList.add('dragging');
+                document.body.classList.add('col-resizing');
+                showColDragGuide(e.clientX);
+            });
+
+            handle.addEventListener('dblclick', (e) => {
+                e.preventDefault();
+                const saved = loadSavedColWidths();
+                delete saved[cls];
+                try { localStorage.setItem(TASKS_COL_WIDTHS_KEY, JSON.stringify(saved)); } catch (err) {}
+                adjustTableColumns();
+            });
+        });
+    }
+
+    // --- 拖拽参考竖线：跟随鼠标，指示目标列边界 ---
+    function showColDragGuide(x) {
+        let guide = document.getElementById('colDragGuide');
+        if (!guide) {
+            guide = document.createElement('div');
+            guide.id = 'colDragGuide';
+            document.body.appendChild(guide);
+        }
+        guide.style.display = 'block';
+        guide.style.left = Math.round(x - 1) + 'px';
+    }
+    function hideColDragGuide() {
+        const guide = document.getElementById('colDragGuide');
+        if (guide) guide.style.display = 'none';
+    }
+
+    function initColumnResizeGlobalListeners() {
+        if (columnResizeGlobalBound) return;
+        columnResizeGlobalBound = true;
+        const MIN_W = 40;
+
+        document.addEventListener('mousemove', (e) => {
+            if (!columnResizeDrag) return;
+            // 标题列最小 120px，其余列最小 40px
+            const minW = columnResizeDrag.cls === 'col-title' ? 120 : MIN_W;
+            const wpx = Math.max(minW, Math.round(columnResizeDrag.startW + (e.clientX - columnResizeDrag.startX)));
+            columnResizeDrag.col.style.width = wpx + 'px';
+            showColDragGuide(e.clientX);
+            syncTableScrollWidth(); // 拖拽过程中实时扩展表格总宽，出现横向滚动条
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (!columnResizeDrag) return;
+            const wpx = Math.round(parseFloat(columnResizeDrag.col.style.width) || 0);
+            if (wpx > 0) {
+                const saved = loadSavedColWidths();
+                saved[columnResizeDrag.cls] = wpx;
+                try { localStorage.setItem(TASKS_COL_WIDTHS_KEY, JSON.stringify(saved)); } catch (err) {}
+            }
+            if (columnResizeDrag.handle) columnResizeDrag.handle.classList.remove('dragging');
+            document.body.classList.remove('col-resizing');
+            hideColDragGuide();
+            columnResizeDrag = null;
+            syncTableScrollWidth();
+        });
+    }
+    attachColumnResizeHandles();
+    initColumnResizeGlobalListeners();
 
     // --- 固定布局：计算表格滚动区可用高度（工具栏吸顶、表头固定、内容内部滚动）---
     function syncTasksLayoutVars() {
@@ -1323,8 +1517,9 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
             nextScroller.scrollLeft = prevScrollLeft;
         }
 
-        // 局部刷新后，重新计算列宽与滚动区高度
+        // 局部刷新后，重新计算列宽与滚动区高度（含重新挂载列宽拖拽手柄）
         adjustTableColumns();
+        attachColumnResizeHandles();
         syncTasksLayoutVars();
     }
 

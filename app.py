@@ -2595,7 +2595,7 @@ def tasks():
     if status_filter == 'processing':
         status_filter = processing_states
 
-    # 关键词搜索：标题/URL/任务ID/上传结果（AcFun、B站投稿响应）
+    # 关键词搜索：标题/URL/任务ID/上传ID（BV号、AC号等）
     search_keyword = (request.args.get('q') or '').strip()
 
     # 「今日新增」筛选：按本地时间的今日 0 点起止过滤 created_at

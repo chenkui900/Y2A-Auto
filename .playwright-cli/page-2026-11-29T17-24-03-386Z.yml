@@ -1,0 +1,901 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - navigation [ref=e3]:
+      - generic [ref=e4]:
+        - link "Y2A-Auto" [ref=e5] [cursor=pointer]:
+          - /url: /
+        - button "" [ref=e8] [cursor=pointer]
+        - list [ref=e11]:
+          - listitem [ref=e12]:
+            - link " 首页" [ref=e13] [cursor=pointer]:
+              - /url: /
+              - generic [ref=e14]: 
+              - text: 首页
+          - listitem [ref=e15]:
+            - link " 任务列表" [ref=e16] [cursor=pointer]:
+              - /url: /tasks
+              - generic [ref=e17]: 
+              - text: 任务列表
+          - listitem [ref=e18]:
+            - link " 人工审核" [ref=e19] [cursor=pointer]:
+              - /url: /manual_review
+              - generic [ref=e20]: 
+              - text: 人工审核
+          - listitem [ref=e21]:
+            - link " YouTube监控" [ref=e22] [cursor=pointer]:
+              - /url: /youtube_monitor
+              - generic [ref=e23]: 
+              - text: YouTube监控
+          - listitem [ref=e24]:
+            - link " 设置" [ref=e25] [cursor=pointer]:
+              - /url: /settings
+              - generic [ref=e26]: 
+              - text: 设置
+  - main [ref=e27]:
+    - generic [ref=e28]:
+      - generic [ref=e29]:
+        - generic [ref=e30]:
+          - generic [ref=e31]:
+            - heading "任务列表" [level=2] [ref=e32]
+            - combobox [ref=e34]:
+              - option "全部任务" [selected]
+              - option "等待处理"
+              - option "准备上传"
+              - option "进行中（全部）"
+              - option "下载中"
+              - option "上传中"
+              - option "等待人工审核"
+              - option "定时上传"
+              - option "已暂停"
+              - option "已完成"
+              - option "失败"
+            - generic [ref=e35]:
+              - textbox "搜索标题/URL/上传结果…" [ref=e36]
+              - button "" [ref=e37] [cursor=pointer]
+          - generic [ref=e39]:
+            - button " 新建 / 导入任务" [ref=e40] [cursor=pointer]:
+              - generic [ref=e41]: 
+              - text: 新建 / 导入任务
+            - button " 暂停下载" [ref=e42] [cursor=pointer]:
+              - generic [ref=e43]: 
+              - text: 暂停下载
+            - button " 暂停上传" [ref=e44] [cursor=pointer]:
+              - generic [ref=e45]: 
+              - text: 暂停上传
+            - generic [ref=e46]:
+              - button " 批量分区" [ref=e47] [cursor=pointer]:
+                - generic [ref=e48]: 
+                - text: 批量分区
+              - button " 批量审核" [ref=e49] [cursor=pointer]:
+                - generic [ref=e50]: 
+                - text: 批量审核
+              - button " 批量上传" [ref=e51] [cursor=pointer]:
+                - generic [ref=e52]: 
+                - text: 批量上传
+              - button " 定时上传" [ref=e53] [cursor=pointer]:
+                - generic [ref=e54]: 
+                - text: 定时上传
+              - button " 取消定时上传" [ref=e55] [cursor=pointer]:
+                - generic [ref=e56]: 
+                - text: 取消定时上传
+              - button " 上传到B站" [ref=e57] [cursor=pointer]:
+                - generic [ref=e58]: 
+                - text: 上传到B站
+              - button " 批量修改" [ref=e59] [cursor=pointer]:
+                - generic [ref=e60]: 
+                - text: 批量修改
+              - button " 删除选中" [ref=e61] [cursor=pointer]:
+                - generic [ref=e62]: 
+                - text: 删除选中
+            - button " 停止选中" [ref=e63] [cursor=pointer]:
+              - generic [ref=e64]: 
+              - text: 停止选中
+            - button " 停止全部任务" [ref=e65] [cursor=pointer]:
+              - generic [ref=e66]: 
+              - text: 停止全部任务
+            - button " 清除所有任务" [ref=e67] [cursor=pointer]:
+              - generic [ref=e68]: 
+              - text: 清除所有任务
+        - text:      
+      - generic [ref=e69]:
+        - generic [ref=e70]:
+          - navigation "任务列表分页" [ref=e71]:
+            - generic [ref=e72]:
+              - generic [ref=e73]: 显示第 1 - 20 条，共 903 条任务
+              - list [ref=e74]:
+                - listitem [ref=e75]:
+                  - generic "上一页": «
+                - listitem [ref=e76]:
+                  - generic [ref=e77]: "1"
+                - listitem [ref=e78]:
+                  - link "2" [ref=e79] [cursor=pointer]:
+                    - /url: "?page=2"
+                - listitem [ref=e80]:
+                  - link "3" [ref=e81] [cursor=pointer]:
+                    - /url: "?page=3"
+                - listitem [ref=e82]:
+                  - generic: ...
+                - listitem [ref=e83]:
+                  - link "46" [ref=e84] [cursor=pointer]:
+                    - /url: "?page=46"
+                - listitem [ref=e85]:
+                  - link "下一页" [ref=e86] [cursor=pointer]:
+                    - /url: "?page=2"
+                    - text: »
+          - table [ref=e88]:
+            - rowgroup [ref=e101]:
+              - row [ref=e102]:
+                - columnheader [ref=e103]:
+                  - checkbox [ref=e104]
+                - columnheader "视频标题" [ref=e105]:
+                  - text: 视频标题
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e106]
+                - columnheader "视频大小" [ref=e107]:
+                  - text: 视频大小
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e108]
+                - columnheader "状态" [ref=e109]:
+                  - text: 状态
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e110]
+                - columnheader "更新时间" [ref=e111]:
+                  - text: 更新时间
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e112]
+                - columnheader "平台" [ref=e113]:
+                  - text: 平台
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e114]
+                - columnheader "分区" [ref=e115]:
+                  - text: 分区
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e116]
+                - columnheader "上传 ID":
+                  - text: 上传 ID
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e117]
+                - columnheader "上传结果" [ref=e118]:
+                  - text: 上传结果
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e119]
+                - columnheader "操作" [ref=e120]:
+                  - text: 操作
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e121]
+                - columnheader "失败原因" [ref=e122]:
+                  - text: 失败原因
+                  - generic "拖动调整列宽（双击恢复默认）" [ref=e123]
+            - rowgroup [ref=e124]:
+              - row [ref=e125]:
+                - cell [ref=e126]:
+                  - checkbox [ref=e127]
+                - cell "cover 保姆级英文听力训练｜老友体检报告出炉，一个憋不住一个装没事｜健康英文｜朋友间口语｜B1英文｜English Listening Practice（附中文翻译）  🎧保母級英文聽力訓練｜老友體檢報告出爐，一個憋不住一個裝沒事｜健康英文｜朋友間口語｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e128]:
+                  - generic [ref=e129]:
+                    - img "cover" [ref=e131]
+                    - generic "保姆级英文听力训练｜老友体检报告出炉，一个憋不住一个装没事｜健康英文｜朋友间口语｜B1英文｜English Listening Practice（附中文翻译）"
+                    - generic "原片名：🎧保母級英文聽力訓練｜老友體檢報告出爐，一個憋不住一個裝沒事｜健康英文｜朋友間口語｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e132]: 
+                      - text: 🎧保母級英文聽力訓練｜老友體檢報告出爐，一個憋不住一個裝沒事｜健康英文｜朋友間口語｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 2.3 GB" [ref=e133]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e134]:
+                    - generic [ref=e135]: 
+                    - text: 2.3 GB
+                - cell "上传中 已耗时 5:22 · 剩余约 1:52:01 1.8% ↑ 346.0 KB/s" [ref=e136]:
+                  - generic [ref=e137]:
+                    - generic [ref=e138]: 上传中
+                    - generic "已耗时 5 分 22 秒；剩余约 1 小时 52 分（按当前速度估算，仅供参考）" [ref=e139]:
+                      - text: 已耗时 5:22
+                      - generic [ref=e140]: · 剩余约 1:52:01
+                    - generic [ref=e141]:
+                      - generic "1.8%"
+                      - generic "实时上传速度" [ref=e144]: ↑ 346.0 KB/s
+                - cell "00:23" [ref=e145]:
+                  - generic "2026年11月30日星期一 00:23:59" [ref=e146]: 00:23
+                - cell "bilibili" [ref=e147]
+                - 'cell "B: 校园学习" [ref=e149]':
+                  - generic "bilibili 分区：校园学习" [ref=e151]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e152]
+                - cell [ref=e153]:
+                  - generic [ref=e154]:
+                    - link "" [ref=e155] [cursor=pointer]:
+                      - /url: /tasks/22f6a45a-9cd1-4b67-933e-2303cfa4d6ab/edit?next=%2Ftasks
+                    - button "" [ref=e158] [cursor=pointer]
+                    - button "" [ref=e160] [cursor=pointer]
+                    - button "" [ref=e163] [cursor=pointer]
+                    - button "" [ref=e166] [cursor=pointer]
+                - cell "-" [ref=e168]
+              - row [ref=e169]:
+                - cell [ref=e170]:
+                  - checkbox [ref=e171]
+                - cell "cover 保姆级英文听力训练｜说好的聚餐突然不去了，那些临时放鸽子的英文怎么说｜取消约定英文｜口语借口句型｜B1英文｜English Listening Practice  🎧保母級英文聽力訓練｜說好的聚餐突然不去了，那些臨時放鴿子的英文怎麼說｜取消約定英文｜口語藉口句型｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e172]:
+                  - generic [ref=e173]:
+                    - img "cover" [ref=e175]
+                    - generic "保姆级英文听力训练｜说好的聚餐突然不去了，那些临时放鸽子的英文怎么说｜取消约定英文｜口语借口句型｜B1英文｜English Listening Practice"
+                    - generic "原片名：🎧保母級英文聽力訓練｜說好的聚餐突然不去了，那些臨時放鴿子的英文怎麼說｜取消約定英文｜口語藉口句型｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e176]: 
+                      - text: 🎧保母級英文聽力訓練｜說好的聚餐突然不去了，那些臨時放鴿子的英文怎麼說｜取消約定英文｜口語藉口句型｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 2.8 GB" [ref=e177]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e178]:
+                    - generic [ref=e179]: 
+                    - text: 2.8 GB
+                - cell "上传中 已耗时 5:22 · 剩余约 1:08:44 3.4% ↑ 692.8 KB/s" [ref=e180]:
+                  - generic [ref=e181]:
+                    - generic [ref=e182]: 上传中
+                    - generic "已耗时 5 分 22 秒；剩余约 1 小时 8 分（按当前速度估算，仅供参考）" [ref=e183]:
+                      - text: 已耗时 5:22
+                      - generic [ref=e184]: · 剩余约 1:08:44
+                    - generic [ref=e185]:
+                      - generic "3.4%"
+                      - generic "实时上传速度" [ref=e188]: ↑ 692.8 KB/s
+                - cell "00:23" [ref=e189]:
+                  - generic "2026年11月30日星期一 00:23:54" [ref=e190]: 00:23
+                - cell "bilibili" [ref=e191]
+                - 'cell "B: 校园学习" [ref=e193]':
+                  - generic "bilibili 分区：校园学习" [ref=e195]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e196]
+                - cell [ref=e197]:
+                  - generic [ref=e198]:
+                    - link "" [ref=e199] [cursor=pointer]:
+                      - /url: /tasks/7e4090dc-808e-47c7-a609-0e96d0fdefd8/edit?next=%2Ftasks
+                    - button "" [ref=e202] [cursor=pointer]
+                    - button "" [ref=e204] [cursor=pointer]
+                    - button "" [ref=e207] [cursor=pointer]
+                    - button "" [ref=e210] [cursor=pointer]
+                - cell "-" [ref=e212]
+              - row [ref=e213]:
+                - cell [ref=e214]:
+                  - checkbox [ref=e215]
+                - cell "cover 保姆级英文听力训练｜室友帮忙帮到出包，办公室接到电话才知道搞砸了｜职场英文｜室友对话｜B1英文｜English Listening Practice（附中文翻译  🎧保母級英文聽力訓練｜室友幫忙幫到出包，辦公室接到電話才知道搞砸了｜職場英文｜室友對話｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e216]:
+                  - generic [ref=e217]:
+                    - img "cover" [ref=e219]
+                    - generic "保姆级英文听力训练｜室友帮忙帮到出包，办公室接到电话才知道搞砸了｜职场英文｜室友对话｜B1英文｜English Listening Practice（附中文翻译"
+                    - generic "原片名：🎧保母級英文聽力訓練｜室友幫忙幫到出包，辦公室接到電話才知道搞砸了｜職場英文｜室友對話｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e220]: 
+                      - text: 🎧保母級英文聽力訓練｜室友幫忙幫到出包，辦公室接到電話才知道搞砸了｜職場英文｜室友對話｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 2.4 GB" [ref=e221]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e222]:
+                    - generic [ref=e223]: 
+                    - text: 2.4 GB
+                - cell "上传中 已耗时 5:22 · 剩余约 33:05 4.5% ↑ 1.2 MB/s" [ref=e224]:
+                  - generic [ref=e225]:
+                    - generic [ref=e226]: 上传中
+                    - generic "已耗时 5 分 22 秒；剩余约 33 分 5 秒（按当前速度估算，仅供参考）" [ref=e227]:
+                      - text: 已耗时 5:22
+                      - generic [ref=e228]: · 剩余约 33:05
+                    - generic [ref=e229]:
+                      - generic "4.5%"
+                      - generic "实时上传速度" [ref=e232]: ↑ 1.2 MB/s
+                - cell "00:23" [ref=e233]:
+                  - generic "2026年11月30日星期一 00:23:54" [ref=e234]: 00:23
+                - cell "bilibili" [ref=e235]
+                - 'cell "B: 校园学习" [ref=e237]':
+                  - generic "bilibili 分区：校园学习" [ref=e239]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e240]
+                - cell [ref=e241]:
+                  - generic [ref=e242]:
+                    - link "" [ref=e243] [cursor=pointer]:
+                      - /url: /tasks/1ece8139-8be7-4122-a03b-e89f5f00be03/edit?next=%2Ftasks
+                    - button "" [ref=e246] [cursor=pointer]
+                    - button "" [ref=e248] [cursor=pointer]
+                    - button "" [ref=e251] [cursor=pointer]
+                    - button "" [ref=e254] [cursor=pointer]
+                - cell "-" [ref=e256]
+              - row [ref=e257]:
+                - cell [ref=e258]:
+                  - checkbox [ref=e259]
+                - cell "cover 保姆级英文听力训练｜老朋友群组一响，嘴上说等等再回却秒读的英文对话｜朋友闲聊英文｜群组对话口语｜B1英文｜English Listening Practice（  🎧保母級英文聽力訓練｜老朋友群組一響，嘴上說等等再回卻秒讀的英文對話｜朋友閒聊英文｜群組對話口語｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e260]:
+                  - generic [ref=e261]:
+                    - img "cover" [ref=e263]
+                    - generic "保姆级英文听力训练｜老朋友群组一响，嘴上说等等再回却秒读的英文对话｜朋友闲聊英文｜群组对话口语｜B1英文｜English Listening Practice（"
+                    - generic "原片名：🎧保母級英文聽力訓練｜老朋友群組一響，嘴上說等等再回卻秒讀的英文對話｜朋友閒聊英文｜群組對話口語｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e264]: 
+                      - text: 🎧保母級英文聽力訓練｜老朋友群組一響，嘴上說等等再回卻秒讀的英文對話｜朋友閒聊英文｜群組對話口語｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 2.4 GB" [ref=e265]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e266]:
+                    - generic [ref=e267]: 
+                    - text: 2.4 GB
+                - cell "准备上传 已下载 100% 正在启动上传…" [ref=e268]:
+                  - generic [ref=e269]:
+                    - generic [ref=e270]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e271]: 已下载 100%
+                    - generic "正在启动上传…" [ref=e274]
+                - cell "00:15" [ref=e275]:
+                  - generic "2026年11月30日星期一 00:15:21" [ref=e276]: 00:15
+                - cell "bilibili" [ref=e277]
+                - 'cell "B: 校园学习" [ref=e279]':
+                  - generic "bilibili 分区：校园学习" [ref=e281]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e282]
+                - cell [ref=e283]:
+                  - generic [ref=e284]:
+                    - link "" [ref=e285] [cursor=pointer]:
+                      - /url: /tasks/76e38ef8-f101-4cbc-a424-7e804783c1bc/edit?next=%2Ftasks
+                    - button "" [ref=e288] [cursor=pointer]
+                    - button "" [ref=e291] [cursor=pointer]
+                    - button "" [ref=e294] [cursor=pointer]
+                - cell " 11-30 00:05 自动翻译未完成：简介仍缺少有效译文，任务已转入人工审核。" [ref=e296]:
+                  - generic "自动翻译未完成：简介仍缺少有效译文，任务已转入人工审核。" [ref=e298] [cursor=pointer]:
+                    - generic [ref=e299]: 
+                    - generic "日志生成时间：2026-11-30 00:05:43" [ref=e300]: 11-30 00:05
+              - row [ref=e302]:
+                - cell [ref=e303]:
+                  - checkbox [ref=e304]
+                - cell "cover 保姆级英文听力训练｜拖着行李箱到柜台，房卡刷不开又折返的英文对话｜饭店入住英文｜柜台对话｜B1英文｜English Listening Practice（附中文  🎧保母級英文聽力訓練｜拖著行李箱到櫃台，房卡刷不開又折返的英文對話｜飯店入住英文｜櫃台對話｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e305]:
+                  - generic [ref=e306]:
+                    - img "cover" [ref=e308]
+                    - generic "保姆级英文听力训练｜拖着行李箱到柜台，房卡刷不开又折返的英文对话｜饭店入住英文｜柜台对话｜B1英文｜English Listening Practice（附中文"
+                    - generic "原片名：🎧保母級英文聽力訓練｜拖著行李箱到櫃台，房卡刷不開又折返的英文對話｜飯店入住英文｜櫃台對話｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e309]: 
+                      - text: 🎧保母級英文聽力訓練｜拖著行李箱到櫃台，房卡刷不開又折返的英文對話｜飯店入住英文｜櫃台對話｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 407.0 MB" [ref=e310]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e311]:
+                    - generic [ref=e312]: 
+                    - text: 407.0 MB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 1 位）…" [ref=e313]:
+                  - generic [ref=e314]:
+                    - generic [ref=e315]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e316]: 已下载 100%
+                    - generic "排队等待上传配额（第 1 位）…" [ref=e319]
+                - cell "00:23" [ref=e320]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e321]: 00:23
+                - cell "bilibili" [ref=e322]
+                - 'cell "B: 校园学习" [ref=e324]':
+                  - generic "bilibili 分区：校园学习" [ref=e326]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e327]
+                - cell [ref=e328]:
+                  - generic [ref=e329]:
+                    - link "" [ref=e330] [cursor=pointer]:
+                      - /url: /tasks/e98bf3a8-ff70-4fb8-9d0b-ded006f92203/edit?next=%2Ftasks
+                    - button "" [ref=e333] [cursor=pointer]
+                    - button "" [ref=e336] [cursor=pointer]
+                    - button "" [ref=e339] [cursor=pointer]
+                - cell "-" [ref=e341]
+              - row [ref=e342]:
+                - cell [ref=e343]:
+                  - checkbox [ref=e344]
+                - cell "cover 保姆级英文听力训练｜一个想爬山一个只想躺，周末计划永远谈不拢｜周末英文｜口语对话｜B1英文｜English Listening Practice（附中文翻译）  🎧保母級英文聽力訓練｜一個想爬山一個只想躺，週末計畫永遠喬不攏｜週末英文｜口語對話｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e345]:
+                  - generic [ref=e346]:
+                    - img "cover" [ref=e348]
+                    - generic "保姆级英文听力训练｜一个想爬山一个只想躺，周末计划永远谈不拢｜周末英文｜口语对话｜B1英文｜English Listening Practice（附中文翻译）"
+                    - generic "原片名：🎧保母級英文聽力訓練｜一個想爬山一個只想躺，週末計畫永遠喬不攏｜週末英文｜口語對話｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e349]: 
+                      - text: 🎧保母級英文聽力訓練｜一個想爬山一個只想躺，週末計畫永遠喬不攏｜週末英文｜口語對話｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 2.4 GB" [ref=e350]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e351]:
+                    - generic [ref=e352]: 
+                    - text: 2.4 GB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 2 位）…" [ref=e353]:
+                  - generic [ref=e354]:
+                    - generic [ref=e355]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e356]: 已下载 100%
+                    - generic "排队等待上传配额（第 2 位）…" [ref=e359]
+                - cell "00:23" [ref=e360]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e361]: 00:23
+                - cell "bilibili" [ref=e362]
+                - 'cell "B: 校园学习" [ref=e364]':
+                  - generic "bilibili 分区：校园学习" [ref=e366]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e367]
+                - cell [ref=e368]:
+                  - generic [ref=e369]:
+                    - link "" [ref=e370] [cursor=pointer]:
+                      - /url: /tasks/97678845-0822-45f6-a31b-3394cf10140f/edit?next=%2Ftasks
+                    - button "" [ref=e373] [cursor=pointer]
+                    - button "" [ref=e376] [cursor=pointer]
+                    - button "" [ref=e379] [cursor=pointer]
+                - cell "-" [ref=e381]
+              - row [ref=e382]:
+                - cell [ref=e383]:
+                  - checkbox [ref=e384]
+                - cell "cover 保姆级英文听力训练｜排队等入场，另一半憋着好消息笑到藏不住｜排队闲聊英文｜情侣日常口语｜B1英文｜English Listening Practice（附中文翻  🎧保母級英文聽力訓練｜排隊等入場，另一半憋著好消息笑到藏不住｜排隊閒聊英文｜情侶日常口語｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e385]:
+                  - generic [ref=e386]:
+                    - img "cover" [ref=e388]
+                    - generic "保姆级英文听力训练｜排队等入场，另一半憋着好消息笑到藏不住｜排队闲聊英文｜情侣日常口语｜B1英文｜English Listening Practice（附中文翻"
+                    - generic "原片名：🎧保母級英文聽力訓練｜排隊等入場，另一半憋著好消息笑到藏不住｜排隊閒聊英文｜情侶日常口語｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e389]: 
+                      - text: 🎧保母級英文聽力訓練｜排隊等入場，另一半憋著好消息笑到藏不住｜排隊閒聊英文｜情侶日常口語｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 382.7 MB" [ref=e390]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e391]:
+                    - generic [ref=e392]: 
+                    - text: 382.7 MB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 3 位）…" [ref=e393]:
+                  - generic [ref=e394]:
+                    - generic [ref=e395]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e396]: 已下载 100%
+                    - generic "排队等待上传配额（第 3 位）…" [ref=e399]
+                - cell "00:23" [ref=e400]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e401]: 00:23
+                - cell "bilibili" [ref=e402]
+                - 'cell "B: 校园学习" [ref=e404]':
+                  - generic "bilibili 分区：校园学习" [ref=e406]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e407]
+                - cell [ref=e408]:
+                  - generic [ref=e409]:
+                    - link "" [ref=e410] [cursor=pointer]:
+                      - /url: /tasks/cb8c501c-e8bb-49e4-a3ec-d68e45c229a7/edit?next=%2Ftasks
+                    - button "" [ref=e413] [cursor=pointer]
+                    - button "" [ref=e416] [cursor=pointer]
+                    - button "" [ref=e419] [cursor=pointer]
+                - cell "-" [ref=e421]
+              - row [ref=e422]:
+                - cell [ref=e423]:
+                  - checkbox [ref=e424]
+                - cell "cover 保姆级英文听力训练｜红包该包多少、致词冷场、抢到捧花后的英文对话｜婚礼英文｜祝福口语｜B1英文｜English Listening Practice（附中文翻译  🎧保母級英文聽力訓練｜紅包該包多少、致詞冷場、搶到捧花後的英文對話｜婚禮英文｜祝福口語｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e425]:
+                  - generic [ref=e426]:
+                    - img "cover" [ref=e428]
+                    - generic "保姆级英文听力训练｜红包该包多少、致词冷场、抢到捧花后的英文对话｜婚礼英文｜祝福口语｜B1英文｜English Listening Practice（附中文翻译"
+                    - generic "原片名：🎧保母級英文聽力訓練｜紅包該包多少、致詞冷場、搶到捧花後的英文對話｜婚禮英文｜祝福口語｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e429]: 
+                      - text: 🎧保母級英文聽力訓練｜紅包該包多少、致詞冷場、搶到捧花後的英文對話｜婚禮英文｜祝福口語｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 423.8 MB" [ref=e430]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e431]:
+                    - generic [ref=e432]: 
+                    - text: 423.8 MB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 4 位）…" [ref=e433]:
+                  - generic [ref=e434]:
+                    - generic [ref=e435]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e436]: 已下载 100%
+                    - generic "排队等待上传配额（第 4 位）…" [ref=e439]
+                - cell "00:23" [ref=e440]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e441]: 00:23
+                - cell "bilibili" [ref=e442]
+                - 'cell "B: 校园学习" [ref=e444]':
+                  - generic "bilibili 分区：校园学习" [ref=e446]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e447]
+                - cell [ref=e448]:
+                  - generic [ref=e449]:
+                    - link "" [ref=e450] [cursor=pointer]:
+                      - /url: /tasks/11669ea5-c3cb-40ee-b4c3-6e7fa3d36eed/edit?next=%2Ftasks
+                    - button "" [ref=e453] [cursor=pointer]
+                    - button "" [ref=e456] [cursor=pointer]
+                    - button "" [ref=e459] [cursor=pointer]
+                - cell "-" [ref=e461]
+              - row [ref=e462]:
+                - cell [ref=e463]:
+                  - checkbox [ref=e464]
+                - cell "cover 保姆级英文听力训练｜姐姐找不到体温计，弟弟淋着雨回家还被量额温｜身体英文｜手足对话｜B1英文｜English Listening Practice（附中文翻译）  🎧保母級英文聽力訓練｜姐姐找不到體溫計，弟弟淋著雨回家還被量額溫｜身體英文｜手足對話｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e465]:
+                  - generic [ref=e466]:
+                    - img "cover" [ref=e468]
+                    - generic "保姆级英文听力训练｜姐姐找不到体温计，弟弟淋着雨回家还被量额温｜身体英文｜手足对话｜B1英文｜English Listening Practice（附中文翻译）"
+                    - generic "原片名：🎧保母級英文聽力訓練｜姐姐找不到體溫計，弟弟淋著雨回家還被量額溫｜身體英文｜手足對話｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e469]: 
+                      - text: 🎧保母級英文聽力訓練｜姐姐找不到體溫計，弟弟淋著雨回家還被量額溫｜身體英文｜手足對話｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 2.2 GB" [ref=e470]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e471]:
+                    - generic [ref=e472]: 
+                    - text: 2.2 GB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 5 位）…" [ref=e473]:
+                  - generic [ref=e474]:
+                    - generic [ref=e475]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e476]: 已下载 100%
+                    - generic "排队等待上传配额（第 5 位）…" [ref=e479]
+                - cell "00:23" [ref=e480]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e481]: 00:23
+                - cell "bilibili" [ref=e482]
+                - 'cell "B: 校园学习" [ref=e484]':
+                  - generic "bilibili 分区：校园学习" [ref=e486]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e487]
+                - cell [ref=e488]:
+                  - generic [ref=e489]:
+                    - link "" [ref=e490] [cursor=pointer]:
+                      - /url: /tasks/4c933dce-8767-4397-9368-14b0c4d59db5/edit?next=%2Ftasks
+                    - button "" [ref=e493] [cursor=pointer]
+                    - button "" [ref=e496] [cursor=pointer]
+                    - button "" [ref=e499] [cursor=pointer]
+                - cell "-" [ref=e501]
+              - row [ref=e502]:
+                - cell [ref=e503]:
+                  - checkbox [ref=e504]
+                - cell "cover 保姆级英文听力训练｜狗突然暴冲、主人边跑边聊的公园英文对话｜遛狗英文｜公园闲聊｜B1英文｜English Listening Practice（附中文翻译）  🎧保母級英文聽力訓練｜狗突然暴衝、主人邊跑邊聊的公園英文對話｜遛狗英文｜公園閒聊｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e505]:
+                  - generic [ref=e506]:
+                    - img "cover" [ref=e508]
+                    - generic "保姆级英文听力训练｜狗突然暴冲、主人边跑边聊的公园英文对话｜遛狗英文｜公园闲聊｜B1英文｜English Listening Practice（附中文翻译）"
+                    - generic "原片名：🎧保母級英文聽力訓練｜狗突然暴衝、主人邊跑邊聊的公園英文對話｜遛狗英文｜公園閒聊｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e509]: 
+                      - text: 🎧保母級英文聽力訓練｜狗突然暴衝、主人邊跑邊聊的公園英文對話｜遛狗英文｜公園閒聊｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 427.8 MB" [ref=e510]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e511]:
+                    - generic [ref=e512]: 
+                    - text: 427.8 MB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 6 位）…" [ref=e513]:
+                  - generic [ref=e514]:
+                    - generic [ref=e515]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e516]: 已下载 100%
+                    - generic "排队等待上传配额（第 6 位）…" [ref=e519]
+                - cell "00:23" [ref=e520]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e521]: 00:23
+                - cell "bilibili" [ref=e522]
+                - 'cell "B: 校园学习" [ref=e524]':
+                  - generic "bilibili 分区：校园学习" [ref=e526]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e527]
+                - cell [ref=e528]:
+                  - generic [ref=e529]:
+                    - link "" [ref=e530] [cursor=pointer]:
+                      - /url: /tasks/7331344b-60c0-4db9-a8f1-6feddd2ff845/edit?next=%2Ftasks
+                    - button "" [ref=e533] [cursor=pointer]
+                    - button "" [ref=e536] [cursor=pointer]
+                    - button "" [ref=e539] [cursor=pointer]
+                - cell "-" [ref=e541]
+              - row [ref=e542]:
+                - cell [ref=e543]:
+                  - checkbox [ref=e544]
+                - cell "cover 保姆级英文听力训练｜语言交换第一天：你教我中文我教你英文，结果两人都在说母语｜语言交换｜口语练习｜B1英文｜English Listening Practice  🎧保母級英文聽力訓練｜語言交換第一天：你教我中文我教你英文，結果兩人都在說母語｜語言交換｜口說練習｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e545]:
+                  - generic [ref=e546]:
+                    - img "cover" [ref=e548]
+                    - generic "保姆级英文听力训练｜语言交换第一天：你教我中文我教你英文，结果两人都在说母语｜语言交换｜口语练习｜B1英文｜English Listening Practice"
+                    - generic "原片名：🎧保母級英文聽力訓練｜語言交換第一天：你教我中文我教你英文，結果兩人都在說母語｜語言交換｜口說練習｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e549]: 
+                      - text: 🎧保母級英文聽力訓練｜語言交換第一天：你教我中文我教你英文，結果兩人都在說母語｜語言交換｜口說練習｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 391.4 MB" [ref=e550]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e551]:
+                    - generic [ref=e552]: 
+                    - text: 391.4 MB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 7 位）…" [ref=e553]:
+                  - generic [ref=e554]:
+                    - generic [ref=e555]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e556]: 已下载 100%
+                    - generic "排队等待上传配额（第 7 位）…" [ref=e559]
+                - cell "00:23" [ref=e560]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e561]: 00:23
+                - cell "bilibili" [ref=e562]
+                - 'cell "B: 校园学习" [ref=e564]':
+                  - generic "bilibili 分区：校园学习" [ref=e566]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e567]
+                - cell [ref=e568]:
+                  - generic [ref=e569]:
+                    - link "" [ref=e570] [cursor=pointer]:
+                      - /url: /tasks/7611d072-dfa2-406a-ba22-afa0c31c7a9b/edit?next=%2Ftasks
+                    - button "" [ref=e573] [cursor=pointer]
+                    - button "" [ref=e576] [cursor=pointer]
+                    - button "" [ref=e579] [cursor=pointer]
+                - cell "-" [ref=e581]
+              - row [ref=e582]:
+                - cell [ref=e583]:
+                  - checkbox [ref=e584]
+                - cell "cover 保姆级英文听力训练｜老同学逛街帮忙买错东西，一通电话越描越黑｜购物英文｜口语委婉表达｜B1英文｜English Listening Practice（附中文翻译  🎧保母級英文聽力訓練｜老同學逛街幫忙買錯東西，一通電話越描越黑｜購物英文｜口語委婉表達｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e585]:
+                  - generic [ref=e586]:
+                    - img "cover" [ref=e588]
+                    - generic "保姆级英文听力训练｜老同学逛街帮忙买错东西，一通电话越描越黑｜购物英文｜口语委婉表达｜B1英文｜English Listening Practice（附中文翻译"
+                    - generic "原片名：🎧保母級英文聽力訓練｜老同學逛街幫忙買錯東西，一通電話越描越黑｜購物英文｜口語委婉表達｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e589]: 
+                      - text: 🎧保母級英文聽力訓練｜老同學逛街幫忙買錯東西，一通電話越描越黑｜購物英文｜口語委婉表達｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 371.9 MB" [ref=e590]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e591]:
+                    - generic [ref=e592]: 
+                    - text: 371.9 MB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 8 位）…" [ref=e593]:
+                  - generic [ref=e594]:
+                    - generic [ref=e595]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e596]: 已下载 100%
+                    - generic "排队等待上传配额（第 8 位）…" [ref=e599]
+                - cell "00:23" [ref=e600]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e601]: 00:23
+                - cell "bilibili" [ref=e602]
+                - 'cell "B: 校园学习" [ref=e604]':
+                  - generic "bilibili 分区：校园学习" [ref=e606]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e607]
+                - cell [ref=e608]:
+                  - generic [ref=e609]:
+                    - link "" [ref=e610] [cursor=pointer]:
+                      - /url: /tasks/53f7ef95-678a-4db2-808e-edd07aae9912/edit?next=%2Ftasks
+                    - button "" [ref=e613] [cursor=pointer]
+                    - button "" [ref=e616] [cursor=pointer]
+                    - button "" [ref=e619] [cursor=pointer]
+                - cell "-" [ref=e621]
+              - row [ref=e622]:
+                - cell [ref=e623]:
+                  - checkbox [ref=e624]
+                - cell "cover 保姆级英文听力训练｜鼓起勇气走进老板办公室，结果薪水没谈成反被加工作｜加薪英文｜职场谈判｜B1英文｜English Listening Practice（附中文  🎧保母級英文聽力訓練｜鼓起勇氣走進老闆辦公室，結果薪水沒談成反被加工作｜加薪英文｜職場談判｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e625]:
+                  - generic [ref=e626]:
+                    - img "cover" [ref=e628]
+                    - generic "保姆级英文听力训练｜鼓起勇气走进老板办公室，结果薪水没谈成反被加工作｜加薪英文｜职场谈判｜B1英文｜English Listening Practice（附中文"
+                    - generic "原片名：🎧保母級英文聽力訓練｜鼓起勇氣走進老闆辦公室，結果薪水沒談成反被加工作｜加薪英文｜職場談判｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e629]: 
+                      - text: 🎧保母級英文聽力訓練｜鼓起勇氣走進老闆辦公室，結果薪水沒談成反被加工作｜加薪英文｜職場談判｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 410.6 MB" [ref=e630]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e631]:
+                    - generic [ref=e632]: 
+                    - text: 410.6 MB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 9 位）…" [ref=e633]:
+                  - generic [ref=e634]:
+                    - generic [ref=e635]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e636]: 已下载 100%
+                    - generic "排队等待上传配额（第 9 位）…" [ref=e639]
+                - cell "00:23" [ref=e640]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e641]: 00:23
+                - cell "bilibili" [ref=e642]
+                - 'cell "B: 校园学习" [ref=e644]':
+                  - generic "bilibili 分区：校园学习" [ref=e646]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e647]
+                - cell [ref=e648]:
+                  - generic [ref=e649]:
+                    - link "" [ref=e650] [cursor=pointer]:
+                      - /url: /tasks/9250aea7-0f36-4f9e-af46-0a26ea3e4a27/edit?next=%2Ftasks
+                    - button "" [ref=e653] [cursor=pointer]
+                    - button "" [ref=e656] [cursor=pointer]
+                    - button "" [ref=e659] [cursor=pointer]
+                - cell "-" [ref=e661]
+              - row [ref=e662]:
+                - cell [ref=e663]:
+                  - checkbox [ref=e664]
+                - cell "cover 保姆级英文听力训练｜打了三通都没人接，留言讲到一半忘记要说什么｜电话留言｜口语练习｜B1英文｜English Listening Practice（附中文翻译）  🎧保母級英文聽力訓練｜打了三通都沒人接，留言講到一半忘記要說什麼｜電話留言｜口說練習｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e665]:
+                  - generic [ref=e666]:
+                    - img "cover" [ref=e668]
+                    - generic "保姆级英文听力训练｜打了三通都没人接，留言讲到一半忘记要说什么｜电话留言｜口语练习｜B1英文｜English Listening Practice（附中文翻译）"
+                    - generic "原片名：🎧保母級英文聽力訓練｜打了三通都沒人接，留言講到一半忘記要說什麼｜電話留言｜口說練習｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e669]: 
+                      - text: 🎧保母級英文聽力訓練｜打了三通都沒人接，留言講到一半忘記要說什麼｜電話留言｜口說練習｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 419.5 MB" [ref=e670]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e671]:
+                    - generic [ref=e672]: 
+                    - text: 419.5 MB
+                - cell "准备上传 已下载 100% 排队等待上传配额（第 10 位）…" [ref=e673]:
+                  - generic [ref=e674]:
+                    - generic [ref=e675]: 准备上传
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e676]: 已下载 100%
+                    - generic "排队等待上传配额（第 10 位）…" [ref=e679]
+                - cell "00:23" [ref=e680]:
+                  - generic "2026年11月30日星期一 00:23:08" [ref=e681]: 00:23
+                - cell "bilibili" [ref=e682]
+                - 'cell "B: 校园学习" [ref=e684]':
+                  - generic "bilibili 分区：校园学习" [ref=e686]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e687]
+                - cell [ref=e688]:
+                  - generic [ref=e689]:
+                    - link "" [ref=e690] [cursor=pointer]:
+                      - /url: /tasks/9415c39f-d831-4ee8-bbe8-785601eadbda/edit?next=%2Ftasks
+                    - button "" [ref=e693] [cursor=pointer]
+                    - button "" [ref=e696] [cursor=pointer]
+                    - button "" [ref=e699] [cursor=pointer]
+                - cell "-" [ref=e701]
+              - row [ref=e702]:
+                - cell [ref=e703]:
+                  - checkbox [ref=e704]
+                - cell "cover 保姆级英文听力训练｜衣服洗到一半没零钱，隔壁阿姨还抢了我的烘干机｜洗衣店英文｜生活口语｜B1英文｜English Listening Practice（附中文翻  🎧保母級英文聽力訓練｜衣服洗到一半沒零錢，隔壁阿姨還搶了我的烘衣機｜洗衣店英文｜生活口語｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e705]:
+                  - generic [ref=e706]:
+                    - img "cover" [ref=e708]
+                    - generic "保姆级英文听力训练｜衣服洗到一半没零钱，隔壁阿姨还抢了我的烘干机｜洗衣店英文｜生活口语｜B1英文｜English Listening Practice（附中文翻"
+                    - generic "原片名：🎧保母級英文聽力訓練｜衣服洗到一半沒零錢，隔壁阿姨還搶了我的烘衣機｜洗衣店英文｜生活口語｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e709]: 
+                      - text: 🎧保母級英文聽力訓練｜衣服洗到一半沒零錢，隔壁阿姨還搶了我的烘衣機｜洗衣店英文｜生活口語｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 287.6 MB" [ref=e710]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e711]:
+                    - generic [ref=e712]: 
+                    - text: 287.6 MB
+                - cell "下载中 已下载 83.9% 83.9% ↓ 317.8 KB/s" [ref=e713]:
+                  - generic [ref=e714]:
+                    - generic [ref=e715]: 下载中
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e716]: 已下载 83.9%
+                    - generic [ref=e717]:
+                      - generic "83.9%" [ref=e720]
+                      - generic "实时下载速度" [ref=e721]: ↓ 317.8 KB/s
+                - cell "00:24" [ref=e722]:
+                  - generic "2026年11月30日星期一 00:24:01" [ref=e723]: 00:24
+                - cell "bilibili" [ref=e724]
+                - 'cell "B: 校园学习" [ref=e726]':
+                  - generic "bilibili 分区：校园学习" [ref=e728]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e729]
+                - cell [ref=e730]:
+                  - generic [ref=e731]:
+                    - link "" [ref=e732] [cursor=pointer]:
+                      - /url: /tasks/150ccc03-e8fd-4c96-ad4c-4e27af142554/edit?next=%2Ftasks
+                    - button "" [ref=e735] [cursor=pointer]
+                    - button "" [ref=e737] [cursor=pointer]
+                    - button "" [ref=e740] [cursor=pointer]
+                    - button "" [ref=e743] [cursor=pointer]
+                - cell "-" [ref=e745]
+              - row [ref=e746]:
+                - cell [ref=e747]:
+                  - checkbox [ref=e748]
+                - cell "cover 保姆级英文听力训练｜老婆突然来电，老公秒回“等一下再说”的办公室日常｜职场英文｜电话应对句型｜B1英文｜English Listening Practice（附  🎧保母級英文聽力訓練｜老婆突然來電，老公秒回「等一下再說」的辦公室日常｜職場英文｜電話應對句型｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e749]:
+                  - generic [ref=e750]:
+                    - img "cover" [ref=e752]
+                    - generic "保姆级英文听力训练｜老婆突然来电，老公秒回“等一下再说”的办公室日常｜职场英文｜电话应对句型｜B1英文｜English Listening Practice（附"
+                    - generic "原片名：🎧保母級英文聽力訓練｜老婆突然來電，老公秒回「等一下再說」的辦公室日常｜職場英文｜電話應對句型｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e753]: 
+                      - text: 🎧保母級英文聽力訓練｜老婆突然來電，老公秒回「等一下再說」的辦公室日常｜職場英文｜電話應對句型｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 258.6 MB" [ref=e754]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e755]:
+                    - generic [ref=e756]: 
+                    - text: 258.6 MB
+                - cell "下载中 已下载 79.3% 79.3% ↓ 501.2 KB/s" [ref=e757]:
+                  - generic [ref=e758]:
+                    - generic [ref=e759]: 下载中
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e760]: 已下载 79.3%
+                    - generic [ref=e761]:
+                      - generic "79.3%" [ref=e764]
+                      - generic "实时下载速度" [ref=e765]: ↓ 501.2 KB/s
+                - cell "00:24" [ref=e766]:
+                  - generic "2026年11月30日星期一 00:24:01" [ref=e767]: 00:24
+                - cell "bilibili" [ref=e768]
+                - 'cell "B: 校园学习" [ref=e770]':
+                  - generic "bilibili 分区：校园学习" [ref=e772]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e773]
+                - cell [ref=e774]:
+                  - generic [ref=e775]:
+                    - link "" [ref=e776] [cursor=pointer]:
+                      - /url: /tasks/f32a545d-c44b-4968-9621-fe36351dce50/edit?next=%2Ftasks
+                    - button "" [ref=e779] [cursor=pointer]
+                    - button "" [ref=e781] [cursor=pointer]
+                    - button "" [ref=e784] [cursor=pointer]
+                    - button "" [ref=e787] [cursor=pointer]
+                - cell "-" [ref=e789]
+              - row [ref=e790]:
+                - cell [ref=e791]:
+                  - checkbox [ref=e792]
+                - cell "cover 保姆级英文听力训练｜车子怪声讲不清，师傅一脸问号的修车厂日常｜修车英文｜汽车维修对话｜B1英文｜English Listening Practice（附中文翻译  🎧保母級英文聽力訓練｜車子怪聲講不清，師傅一臉問號的修車廠日常｜修車英文｜汽車維修對話｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e793]:
+                  - generic [ref=e794]:
+                    - img "cover" [ref=e796]
+                    - generic "保姆级英文听力训练｜车子怪声讲不清，师傅一脸问号的修车厂日常｜修车英文｜汽车维修对话｜B1英文｜English Listening Practice（附中文翻译"
+                    - generic "原片名：🎧保母級英文聽力訓練｜車子怪聲講不清，師傅一臉問號的修車廠日常｜修車英文｜汽車維修對話｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e797]: 
+                      - text: 🎧保母級英文聽力訓練｜車子怪聲講不清，師傅一臉問號的修車廠日常｜修車英文｜汽車維修對話｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 271.3 MB" [ref=e798]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e799]:
+                    - generic [ref=e800]: 
+                    - text: 271.3 MB
+                - cell "下载中 已下载 75.6% 75.6% ↓ 393.5 KB/s" [ref=e801]:
+                  - generic [ref=e802]:
+                    - generic [ref=e803]: 下载中
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e804]: 已下载 75.6%
+                    - generic [ref=e805]:
+                      - generic "75.6%" [ref=e808]
+                      - generic "实时下载速度" [ref=e809]: ↓ 393.5 KB/s
+                - cell "00:24" [ref=e810]:
+                  - generic "2026年11月30日星期一 00:24:01" [ref=e811]: 00:24
+                - cell "bilibili" [ref=e812]
+                - 'cell "B: 校园学习" [ref=e814]':
+                  - generic "bilibili 分区：校园学习" [ref=e816]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e817]
+                - cell [ref=e818]:
+                  - generic [ref=e819]:
+                    - link "" [ref=e820] [cursor=pointer]:
+                      - /url: /tasks/48339459-680a-4715-a791-204cf0b0cf0d/edit?next=%2Ftasks
+                    - button "" [ref=e823] [cursor=pointer]
+                    - button "" [ref=e825] [cursor=pointer]
+                    - button "" [ref=e828] [cursor=pointer]
+                    - button "" [ref=e831] [cursor=pointer]
+                - cell "-" [ref=e833]
+              - row [ref=e834]:
+                - cell [ref=e835]:
+                  - checkbox [ref=e836]
+                - cell "cover 保姆级英文听力训练｜挡风玻璃上那张红单：跟开单员英文攻防战｜停车英文｜罚单对话｜B1英文｜English Listening Practice（附中文翻译）  🎧保母級英文聽力訓練｜擋風玻璃上那張紅單：跟開單員英文攻防戰｜停車英文｜罰單對話｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e837]:
+                  - generic [ref=e838]:
+                    - img "cover" [ref=e840]
+                    - generic "保姆级英文听力训练｜挡风玻璃上那张红单：跟开单员英文攻防战｜停车英文｜罚单对话｜B1英文｜English Listening Practice（附中文翻译）"
+                    - generic "原片名：🎧保母級英文聽力訓練｜擋風玻璃上那張紅單：跟開單員英文攻防戰｜停車英文｜罰單對話｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e841]: 
+                      - text: 🎧保母級英文聽力訓練｜擋風玻璃上那張紅單：跟開單員英文攻防戰｜停車英文｜罰單對話｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 261.3 MB" [ref=e842]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e843]:
+                    - generic [ref=e844]: 
+                    - text: 261.3 MB
+                - cell "下载中 已下载 72.7% 72.7% ↓ 142.0 KB/s" [ref=e845]:
+                  - generic [ref=e846]:
+                    - generic [ref=e847]: 下载中
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e848]: 已下载 72.7%
+                    - generic [ref=e849]:
+                      - generic "72.7%" [ref=e852]
+                      - generic "实时下载速度" [ref=e853]: ↓ 142.0 KB/s
+                - cell "00:24" [ref=e854]:
+                  - generic "2026年11月30日星期一 00:24:01" [ref=e855]: 00:24
+                - cell "bilibili" [ref=e856]
+                - 'cell "B: 校园学习" [ref=e858]':
+                  - generic "bilibili 分区：校园学习" [ref=e860]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e861]
+                - cell [ref=e862]:
+                  - generic [ref=e863]:
+                    - link "" [ref=e864] [cursor=pointer]:
+                      - /url: /tasks/8c4bd6ef-5bc3-4366-8e3b-444d5771e778/edit?next=%2Ftasks
+                    - button "" [ref=e867] [cursor=pointer]
+                    - button "" [ref=e869] [cursor=pointer]
+                    - button "" [ref=e872] [cursor=pointer]
+                    - button "" [ref=e875] [cursor=pointer]
+                - cell "-" [ref=e877]
+              - row [ref=e878]:
+                - cell [ref=e879]:
+                  - checkbox [ref=e880]
+                - cell "cover 保姆级英文听力训练｜室友一通电话引爆误会，嘴上没事心里全是戏｜室友英文｜误会化解｜B1英文｜English Listening Practice（附中文翻译）  🎧保母級英文聽力訓練｜室友一通電話引爆誤會，嘴上沒事心裡全是戲｜室友英文｜誤會化解｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e881]:
+                  - generic [ref=e882]:
+                    - img "cover" [ref=e884]
+                    - generic "保姆级英文听力训练｜室友一通电话引爆误会，嘴上没事心里全是戏｜室友英文｜误会化解｜B1英文｜English Listening Practice（附中文翻译）"
+                    - generic "原片名：🎧保母級英文聽力訓練｜室友一通電話引爆誤會，嘴上沒事心裡全是戲｜室友英文｜誤會化解｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e885]: 
+                      - text: 🎧保母級英文聽力訓練｜室友一通電話引爆誤會，嘴上沒事心裡全是戲｜室友英文｜誤會化解｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 138.1 MB" [ref=e886]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e887]:
+                    - generic [ref=e888]: 
+                    - text: 138.1 MB
+                - cell "等待处理 已下载 39.7% 排队等待并发配额…" [ref=e889]:
+                  - generic [ref=e890]:
+                    - generic [ref=e891]: 等待处理
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e892]: 已下载 39.7%
+                    - generic "排队等待并发配额…" [ref=e895]
+                - cell "00:23" [ref=e896]:
+                  - generic "2026年11月30日星期一 00:23:32" [ref=e897]: 00:23
+                - cell "bilibili" [ref=e898]
+                - 'cell "B: 校园学习" [ref=e900]':
+                  - generic "bilibili 分区：校园学习" [ref=e902]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e903]
+                - cell [ref=e904]:
+                  - generic [ref=e905]:
+                    - link "" [ref=e906] [cursor=pointer]:
+                      - /url: /tasks/dc760103-731f-48b3-9122-bc0cbc315ffc/edit?next=%2Ftasks
+                    - button "" [ref=e909] [cursor=pointer]
+                    - button "" [ref=e912] [cursor=pointer]
+                    - button "" [ref=e915] [cursor=pointer]
+                - cell "-" [ref=e917]
+              - row [ref=e918]:
+                - cell [ref=e919]:
+                  - checkbox [ref=e920]
+                - cell "cover 保姆级英文听力训练｜肚子饿到不行，服务生却说还要等四十分钟｜餐厅候位｜订位英文｜B1英文｜English Listening Practice（附中文翻译）  🎧保母級英文聽力訓練｜肚子餓到不行，服務生卻說還要等四十分鐘｜餐廳候位｜訂位英文｜B1英文｜English Listening Practice（附中文翻譯）" [ref=e921]:
+                  - generic [ref=e922]:
+                    - img "cover" [ref=e924]
+                    - generic "保姆级英文听力训练｜肚子饿到不行，服务生却说还要等四十分钟｜餐厅候位｜订位英文｜B1英文｜English Listening Practice（附中文翻译）"
+                    - generic "原片名：🎧保母級英文聽力訓練｜肚子餓到不行，服務生卻說還要等四十分鐘｜餐廳候位｜訂位英文｜B1英文｜English Listening Practice（附中文翻譯）":
+                      - generic [ref=e925]: 
+                      - text: 🎧保母級英文聽力訓練｜肚子餓到不行，服務生卻說還要等四十分鐘｜餐廳候位｜訂位英文｜B1英文｜English Listening Practice（附中文翻譯）
+                - cell " 145.0 MB" [ref=e926]:
+                  - generic "任务本地文件总大小（视频、封面、字幕等，含下载目录内全部文件）" [ref=e927]:
+                    - generic [ref=e928]: 
+                    - text: 145.0 MB
+                - cell "下载中 已下载 35.6% 35.6% ↓ 138.3 KB/s" [ref=e929]:
+                  - generic [ref=e930]:
+                    - generic [ref=e931]: 下载中
+                    - generic "已下载比例（重启后按此比例从高到低继续）" [ref=e932]: 已下载 35.6%
+                    - generic [ref=e933]:
+                      - generic "35.6%" [ref=e936]
+                      - generic "实时下载速度" [ref=e937]: ↓ 138.3 KB/s
+                - cell "00:24" [ref=e938]:
+                  - generic "2026年11月30日星期一 00:24:01" [ref=e939]: 00:24
+                - cell "bilibili" [ref=e940]
+                - 'cell "B: 校园学习" [ref=e942]':
+                  - generic "bilibili 分区：校园学习" [ref=e944]: "B: 校园学习"
+                - cell "-"
+                - cell "-" [ref=e945]
+                - cell [ref=e946]:
+                  - generic [ref=e947]:
+                    - link "" [ref=e948] [cursor=pointer]:
+                      - /url: /tasks/da7faf28-fb4d-43ca-8758-b214c63af6b7/edit?next=%2Ftasks
+                    - button "" [ref=e951] [cursor=pointer]
+                    - button "" [ref=e953] [cursor=pointer]
+                    - button "" [ref=e956] [cursor=pointer]
+                    - button "" [ref=e959] [cursor=pointer]
+                - cell "-" [ref=e961]
+          - text:                                                                                                                                                                                            
+        - navigation "任务列表分页" [ref=e962]:
+          - generic [ref=e963]:
+            - generic [ref=e964]: 显示第 1 - 20 条，共 903 条任务
+            - list [ref=e965]:
+              - listitem [ref=e966]:
+                - generic "上一页": «
+              - listitem [ref=e967]:
+                - generic [ref=e968]: "1"
+              - listitem [ref=e969]:
+                - link "2" [ref=e970] [cursor=pointer]:
+                  - /url: "?page=2"
+              - listitem [ref=e971]:
+                - link "3" [ref=e972] [cursor=pointer]:
+                  - /url: "?page=3"
+              - listitem [ref=e973]:
+                - generic: ...
+              - listitem [ref=e974]:
+                - link "46" [ref=e975] [cursor=pointer]:
+                  - /url: "?page=46"
+              - listitem [ref=e976]:
+                - link "下一页" [ref=e977] [cursor=pointer]:
+                  - /url: "?page=2"
+                  - text: »
+    - text:                             
+  - contentinfo [ref=e978]:
+    - paragraph [ref=e980]: © 2026 Y2A-Auto
+  - text:   
