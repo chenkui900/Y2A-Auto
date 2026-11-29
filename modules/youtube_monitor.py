@@ -1791,7 +1791,7 @@ class YouTubeMonitor:
             
             # 如果启用自动添加到任务队列，直接添加
             if auto_add_to_tasks:
-                task_id = self._add_video_to_tasks(video_info, auto_start=True)
+                task_id = self._add_video_to_tasks(video_info, auto_start=True, config_id=config_id)
                 if task_id:
                     # 更新数据库标记为已添加
                     cursor.execute(
@@ -1799,11 +1799,24 @@ class YouTubeMonitor:
                         (video_info['id'], config_id)
                     )
     
-    def _add_video_to_tasks(self, video_info, auto_start=True):
+    def _add_video_to_tasks(self, video_info, auto_start=True, config_id=None):
         """将视频添加到任务队列"""
         try:
+            # 来源名称 = 监控配置名，上传到 B 站后用于自动创建/加入同名合集
+            source_name = None
+            if config_id:
+                try:
+                    with sqlite3.connect(self.db_path) as conn:
+                        row = conn.execute(
+                            'SELECT name FROM monitor_configs WHERE id = ?',
+                            (config_id,)
+                        ).fetchone()
+                        if row and (row[0] or '').strip():
+                            source_name = row[0].strip()
+                except Exception as db_exc:
+                    logger.debug(f"读取监控配置名失败（来源合集将留空）: {db_exc}")
             video_url = f"https://www.youtube.com/watch?v={video_info['id']}"
-            task_id = add_task(video_url)
+            task_id = add_task(video_url, source_name=source_name)
             
             if task_id:
                 logger.info(f"视频已添加到任务队列: {video_info['title']}, 任务ID: {task_id}")
@@ -1879,7 +1892,7 @@ class YouTubeMonitor:
                         logger.warning(f"读取配置文件失败: {str(e)}")
             
             logger.info(f"手动添加视频到任务队列")
-            task_id = self._add_video_to_tasks(video_info, auto_start=False)
+            task_id = self._add_video_to_tasks(video_info, auto_start=False, config_id=config_id)
             if task_id:
                 self._mark_video_added_to_tasks(video_id, config_id)
                 logger.info(f"视频成功添加到任务队列: {video_info['title']}, 任务ID: {task_id}")

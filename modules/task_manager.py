@@ -1430,6 +1430,10 @@ def init_db():
             cursor.execute("ALTER TABLE tasks ADD COLUMN queue_position INTEGER")
             logger.info("数据库升级：添加queue_position字段（上传队列位次排序）")
             conn.commit()
+        if 'source_name' not in columns:
+            cursor.execute("ALTER TABLE tasks ADD COLUMN source_name TEXT")
+            logger.info("数据库升级：添加source_name字段（来源合集名，用于自动加入B站合集）")
+            conn.commit()
         cursor.execute("PRAGMA table_info(tasks)")
         columns = [row[1] for row in cursor.fetchall()]
         cursor.execute("SELECT 1 FROM schema_migrations WHERE migration_key = ? LIMIT 1", ('tasks_partition_backfill_v1',))
@@ -1584,7 +1588,7 @@ def find_duplicate_task(youtube_url, exclude_task_id=None):
         conn.close()
 
 
-def add_task(youtube_url, upload_target=None):
+def add_task(youtube_url, upload_target=None, source_name=None):
     # 任务列表（sqlite）里已有同一个视频就不再添加，只补真正不存在的新任务
     duplicate = find_duplicate_task(youtube_url)
     if duplicate:
@@ -1605,7 +1609,11 @@ def add_task(youtube_url, upload_target=None):
                 normalized_target = normalize_upload_target(cfg.get('UPLOAD_TARGET_DEFAULT', UPLOAD_TARGET_ACFUN))
             except Exception:
                 normalized_target = UPLOAD_TARGET_ACFUN
-        conn.execute('INSERT INTO tasks (id, youtube_url, upload_target, status) VALUES (?, ?, ?, ?)', (task_id, youtube_url, normalized_target, TASK_STATES['PENDING']))
+        if source_name:
+            conn.execute('INSERT INTO tasks (id, youtube_url, upload_target, status, source_name) VALUES (?, ?, ?, ?, ?)',
+                         (task_id, youtube_url, normalized_target, TASK_STATES['PENDING'], str(source_name).strip() or None))
+        else:
+            conn.execute('INSERT INTO tasks (id, youtube_url, upload_target, status) VALUES (?, ?, ?, ?)', (task_id, youtube_url, normalized_target, TASK_STATES['PENDING']))
         conn.commit()
         logger.info(f"新任务添加成功, ID: {task_id}, URL: {youtube_url}, 平台: {normalized_target}")
         try:
@@ -1829,6 +1837,7 @@ def update_task(task_id, silent=False, suppress_notification=False, **kwargs):
         'asr_warning_message': 'asr_warning_message = ?',
         'subtitle_warning_message': 'subtitle_warning_message = ?',
         'subtitle_quality_state': 'subtitle_quality_state = ?',
+        'source_name': 'source_name = ?',
     }
     filtered_items = [(k, v) for k, v in kwargs.items() if k in ALLOWED_COLUMNS]
     filtered_kwargs = dict(filtered_items)
@@ -6946,6 +6955,7 @@ class TaskProcessor:
                     task_logger.warning("任务已被停止，但平台侧上传已完成：保持停止状态，不再标记为已完成")
                     return
                 update_task(task_id, status=TASK_STATES['COMPLETED'], bilibili_upload_response=json.dumps(result, ensure_ascii=False), upload_progress=None)
+                self._maybe_add_to_bilibili_season(task_id, result, task_logger)
                 try:
                     if self.config.get('DELETE_DOWNLOAD_FILES_AFTER_UPLOAD', False) and _get_task_upload_target(task) != UPLOAD_TARGET_ACFUN: delete_task_files(task_id)
                 except Exception: pass
@@ -6954,6 +6964,55 @@ class TaskProcessor:
         except TaskCancelledError: raise
         except Exception as e:
             update_task(task_id, status=TASK_STATES['FAILED'], error_message=f"上传异常: {str(e)}", upload_progress=None)
+
+    def _maybe_add_to_bilibili_season(self, task_id, upload_result, task_logger):
+        """B 站上传成功后，按任务来源（source_name）自动加入/创建同名合集。
+
+        - 合集开关关闭或任务没有来源信息时跳过；
+        - 后台线程执行，失败只记日志，不影响任务已完成状态。
+        """
+        try:
+            if not self.config.get('BILIBILI_SEASON_ENABLED', True):
+                return
+            task = get_task(task_id) or {}
+            season_title = (task.get('source_name') or '').strip()
+            if not season_title:
+                return
+            if not isinstance(upload_result, dict):
+                return
+            aid = upload_result.get('aid')
+            bvid = upload_result.get('bvid')
+            if not aid and not bvid:
+                return
+            ep_title = task.get('video_title_translated') or task.get('video_title_original') or ''
+
+            def _work():
+                try:
+                    from modules.bilibili_season import add_video_to_season_by_title
+                    cookie_file = resolve_cookie_file_path(
+                        path_value=self.config.get('BILIBILI_COOKIES_PATH', 'cookies/bili_cookies.json'),
+                        default_relative_path='cookies/bili_cookies.json',
+                        service_name='Bilibili',
+                        logger_obj=task_logger,
+                    )
+                    ok, reason = add_video_to_season_by_title(
+                        season_title=season_title,
+                        aid=aid if isinstance(aid, int) else None,
+                        bvid=bvid,
+                        ep_title=ep_title,
+                        cookie_file=cookie_file,
+                    )
+                    if ok:
+                        task_logger.info(f"已加入 B 站合集「{season_title}」{f'（{reason}）' if reason else ''}")
+                    else:
+                        task_logger.warning(f"加入 B 站合集「{season_title}」失败: {reason}")
+                except Exception as exc:
+                    task_logger.warning(f"加入 B 站合集「{season_title}」异常: {exc}")
+
+            import threading as _threading
+            _threading.Thread(target=_work, daemon=True, name=f"season-{str(task_id)[:8]}").start()
+        except Exception as exc:
+            task_logger.warning(f"合集挂接流程异常（不影响任务状态）: {exc}")
 
 def start_task(task_id, config=None):
     clear_task_cancel(task_id)
