@@ -94,20 +94,41 @@ def wait_active_tasks_drain():
         time.sleep(15)
 
 
-def find_service_pid():
+def find_service_pids():
+    """返回所有匹配 app.py 的运行中进程 PID（多实例时全部找出，避免漏杀）。"""
     cmd = (
         'powershell -NoProfile -Command "Get-CimInstance Win32_Process '
         "-Filter \\\"Name = 'python.exe'\\\" | Where-Object { $_.CommandLine -match 'app\\\\.py' } "
         '| Select-Object -ExpandProperty ProcessId"'
     )
     out = subprocess.check_output(cmd, shell=True, text=True)
-    pids = [int(line.strip()) for line in out.splitlines() if line.strip().isdigit()]
-    return pids[0] if pids else None
+    return [int(line.strip()) for line in out.splitlines() if line.strip().isdigit()]
 
 
-def stop_service(pid):
-    subprocess.run(["taskkill", "/PID", str(pid), "/F"], check=True, capture_output=True)
-    print(f"[3/5] 已停止旧服务进程 PID {pid}")
+def wait_port_free(timeout_seconds=20):
+    """等旧实例完全释放端口再启动新实例，避免新旧实例抢端口互相残杀。"""
+    import socket
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            sock = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            sock.close()
+            time.sleep(0.5)
+        except Exception:
+            print("[3/5] 端口已释放")
+            return True
+    print(f"[3/5] 端口 {PORT} 在 {timeout_seconds}s 内仍未释放，继续尝试启动")
+    return False
+
+
+def stop_service(pids):
+    for pid in pids:
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], check=True, capture_output=True)
+            print(f"[3/5] 已停止旧服务进程 PID {pid}")
+        except subprocess.CalledProcessError as exc:
+            print(f"[3/5] 停止 PID {pid} 失败（可能已退出）: {exc}")
+    wait_port_free()
 
 
 def start_service():
@@ -146,11 +167,12 @@ def main():
         resume_all()
         return
     wait_active_tasks_drain()
-    pid = find_service_pid()
-    if not pid:
+    pids = find_service_pids()
+    if not pids:
         print("[3/5] 未找到运行中的 app.py 进程，跳过停止步骤")
+        wait_port_free()
     else:
-        stop_service(pid)
+        stop_service(pids)
         time.sleep(3)
     if start_service():
         time.sleep(2)

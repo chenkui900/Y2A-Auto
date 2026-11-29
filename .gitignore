@@ -74,3 +74,6 @@ build-tools/Y2A-Auto.spec
 _internal/
 # 大字体文件（运行时自动下载/本地放置）
 fonts/*.otf
+
+# other dir
+workbuddy/
