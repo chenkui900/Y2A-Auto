@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from .utils import extract_chat_message_json, get_chat_message_text
+from .config_manager import is_openai_enabled
 
 logger = logging.getLogger('subtitle_qc')
 SHORT_LINE_NORMALIZED_LEN = 8
@@ -1154,12 +1155,12 @@ def _call_ai_judge(
     api_key = (
         (config.get('SUBTITLE_QC_API_KEY') or '').strip()
         or (config.get('SUBTITLE_OPENAI_API_KEY') or '').strip()
-        or (config.get('OPENAI_API_KEY') or '').strip()
+        or ((config.get('OPENAI_API_KEY') or '').strip() if is_openai_enabled(config) else '')
     )
     base_url = (
         (config.get('SUBTITLE_QC_BASE_URL') or '').strip()
         or (config.get('SUBTITLE_OPENAI_BASE_URL') or '').strip()
-        or (config.get('OPENAI_BASE_URL') or '').strip()
+        or ((config.get('OPENAI_BASE_URL') or '').strip() if is_openai_enabled(config) else '')
     )
 
     model_name = (

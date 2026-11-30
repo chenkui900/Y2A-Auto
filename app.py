@@ -795,7 +795,7 @@ SETTINGS_CHECKBOX_FIELDS = list(dict.fromkeys([
     'GENERATE_TAGS', 'YOUTUBE_UPLOADER_AS_FIRST_TAG', 'RECOMMEND_PARTITION',
     'PRESET_TAGS_ENABLED',
     'RECOMMEND_PARTITION_WITH_COVER', 'CONTENT_MODERATION_ENABLED',
-    'OPENAI_THINKING_ENABLED', 'SUBTITLE_OPENAI_THINKING_ENABLED', 'SUBTITLE_QC_THINKING_ENABLED',
+    'OPENAI_ENABLED', 'OPENAI_THINKING_ENABLED', 'SUBTITLE_OPENAI_THINKING_ENABLED', 'SUBTITLE_QC_THINKING_ENABLED',
     'LOG_CLEANUP_ENABLED', 'DOWNLOAD_CLEANUP_ENABLED',
     'SUBTITLE_TRANSLATION_ENABLED', 'SUBTITLE_EMBED_IN_VIDEO',
     'SUBTITLE_KEEP_ORIGINAL', 'YOUTUBE_AUTO_GENERATED_SUBTITLES_ENABLED',
@@ -2057,6 +2057,33 @@ app.jinja_env.filters['format_log_time'] = format_log_time
 from modules.task_manager import task_download_ratio as _task_download_ratio
 app.jinja_env.filters['download_ratio'] = _task_download_ratio
 
+
+def _parse_stream_progress(value):
+    """解析 DASH 双流进度 JSON，统一归一化为 {'video': float|None, 'audio': float|None}。
+
+    必须保证两个键都存在且值是 float 或 None：模板里直接 sp.video 取值，
+    若键缺失会得到 Jinja Undefined，'%.1f'|format 时抛 UndefinedError 导致整页渲染失败。
+    """
+    result = {'video': None, 'audio': None}
+    if not value:
+        return result
+    try:
+        import json as _json
+        data = _json.loads(value) if isinstance(value, str) else value
+        if isinstance(data, dict):
+            for key in ('video', 'audio'):
+                v = data.get(key)
+                try:
+                    result[key] = float(v) if v is not None else None
+                except (TypeError, ValueError):
+                    result[key] = None
+        return result
+    except (ValueError, TypeError):
+        return result
+
+
+app.jinja_env.filters['stream_progress'] = _parse_stream_progress
+
 ALIYUN_LABEL_MAP = {
     "pornographic_adult": "疑似色情内容",
     "sexual_terms": "疑似性健康内容",
@@ -2267,7 +2294,7 @@ def index():
         cur.execute(
             "SELECT id, video_title_translated, video_title_original, status, updated_at, upload_target, "
             "acfun_upload_response, bilibili_upload_response, "
-            f"{_recent_ratio_expr} AS dl_ratio, upload_progress, progress_speed "
+            f"{_recent_ratio_expr} AS dl_ratio, upload_progress, progress_speed, stream_progress "
             "FROM tasks "
             f"ORDER BY CASE WHEN status = ? THEN 2 WHEN {_recent_ratio_expr} > 0 THEN 0 ELSE 1 END ASC, "
             f"{_recent_ratio_expr} DESC, updated_at DESC LIMIT 10",
@@ -2311,6 +2338,7 @@ def index():
                 'download_ratio': 1.0 if r[3] == TASK_STATES['COMPLETED'] else float(r[8] or 0.0),
                 'upload_progress': r[9],
                 'progress_speed': r[10],
+                'stream_progress': r[11],
             })
 
         conn.close()
@@ -4048,6 +4076,30 @@ def download_pause_route():
         logger.error(f"切换暂停下载状态失败: {exc}")
         return jsonify({'success': False, 'message': f'切换失败: {exc}'}), 500
 
+    # 恢复下载时，把手动暂停的下载阶段任务放回下载队列：
+    # 有下载进度的会被调度器按比例优先续传；同时清掉残留的取消标记，
+    # 避免任务刚被放回就因为旧标记被调度器过滤掉。
+    rejoined_paused = 0
+    if not paused:
+        try:
+            from modules.task_manager import (
+                get_tasks_by_status, TASK_STATES, update_task, clear_task_cancel,
+            )
+            for _t in get_tasks_by_status(TASK_STATES['PAUSED']):
+                if str(_t.get('video_path_local') or '').strip():
+                    continue  # 已有成品视频的暂停任务属于上传阶段，不进下载队列
+                _tid = _t.get('id')
+                clear_task_cancel(_tid)
+                # 不加插队标记：queue_priority=1 若批量打给所有暂停任务会导致插队通胀，
+                # 真正手动点「开始」的任务反而排不到前面。有进度的任务由调度器的
+                # paused_partial_tasks 逻辑自动按已下载比例优先续传即可。
+                update_task(_tid, queue_priority=0, silent=True, suppress_notification=True)
+                rejoined_paused += 1
+            if rejoined_paused:
+                logger.info(f"恢复下载：{rejoined_paused} 个手动暂停的下载任务已放回队列（有进度的优先续传）")
+        except Exception as exc:
+            logger.warning(f"恢复下载时放回暂停任务失败（忽略）: {exc}")
+
     # 暂停/恢复都不碰上传：立刻补一次上传队列，保证「已下载完、等待上传」的任务
     # 不会因为暂停而卡在队列里（上传通道与下载调度完全独立）。
     try:
@@ -4065,6 +4117,8 @@ def download_pause_route():
         message = '已暂停下载：当前下载会自然跑完，不再开始新的下载；上传队列照常进行'
     else:
         message = '已恢复下载：等待队列里的任务会继续从断点下载'
+        if rejoined_paused:
+            message += f'，{rejoined_paused} 个手动暂停的任务已重新入队'
     if active_count:
         message += f'（当前 {active_count} 个任务正在运行）'
 
@@ -4291,6 +4345,35 @@ def force_upload_task_route(task_id):
     _start_background_force_upload(task_id, config, platform_name)
 
     return redirect(url_for('manual_review'))
+
+
+@app.route('/tasks/<task_id>/upload_queue_pause', methods=['POST'])
+@login_required
+def pause_task_upload_queue_route(task_id):
+    """暂停排队：把排队中的任务移出上传队列（之后可恢复）。"""
+    try:
+        from modules.task_manager import pause_task_upload_queue
+        ok, msg = pause_task_upload_queue(task_id)
+        flash(msg, 'success' if ok else 'warning')
+    except Exception as exc:
+        logger.error(f"暂停排队失败（任务 {task_id}）: {exc}")
+        flash(f'暂停排队失败: {exc}', 'danger')
+    return _back_to_tasks()
+
+
+@app.route('/tasks/<task_id>/upload_queue_resume', methods=['POST'])
+@login_required
+def resume_task_upload_queue_route(task_id):
+    """恢复排队：把「已退出上传队列」的任务重新放回上传队列。"""
+    try:
+        from modules.task_manager import resume_task_upload_queue
+        ok, msg = resume_task_upload_queue(task_id)
+        flash(msg, 'success' if ok else 'warning')
+    except Exception as exc:
+        logger.error(f"恢复排队失败（任务 {task_id}）: {exc}")
+        flash(f'恢复排队失败: {exc}', 'danger')
+    return _back_to_tasks()
+
 
 @app.route('/tasks/reset_stuck', methods=['POST'])
 @login_required

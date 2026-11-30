@@ -127,13 +127,21 @@
                 {% set speed_text = task.progress_speed|format_speed %}
                 {% set is_downloading = task.status == 'downloading' %}
                 {% set is_uploading = task.status == 'uploading' %}
+                {% set sp = task.stream_progress|stream_progress if is_downloading else {} %}
                 {% set show_transfer = show_progress or speed_text %}
                 {% set speed_arrow = '↓' if is_downloading else '↑' %}
                 <div class="d-flex align-items-center flex-wrap gap-1 mt-1{% if not show_transfer %} d-none{% endif %}" data-task-progress-wrap>
-                    <span class="small text-muted{% if not task.upload_progress %} d-none{% endif %}" data-task-progress>{{ task.upload_progress or '' }}</span>
+                    {# 下载中隐藏累计百分比文本：进度信息已由「已下载 xx%」+ 双流行覆盖，避免重复 #}
+                    <span class="small text-muted{% if not task.upload_progress or is_downloading %} d-none{% endif %}" data-task-progress>{{ task.upload_progress or '' }}</span>
                     <span class="task-speed {% if is_downloading %}task-speed-down{% else %}task-speed-up{% endif %}{% if not speed_text %} d-none{% endif %}"
                           data-task-speed data-speed-direction="{{ 'down' if is_downloading else 'up' }}"
                           title="{% if is_downloading %}实时下载速度{% else %}实时上传速度{% endif %}">{{ speed_arrow }} {{ speed_text }}</span>
+                    {% if is_downloading %}
+                    <span class="stream-progress-lines w-100{% if sp.get('video') is none and sp.get('audio') is none %} d-none{% endif %}" data-stream-progress-wrap>
+                        <span class="stream-line" data-stream-line="video">视频 <span data-stream-video>{{ '%.1f'|format(sp.get('video')) if sp.get('video') is not none else '—' }}</span></span>
+                        <span class="stream-line" data-stream-line="audio">音频 <span data-stream-audio>{{ '%.1f'|format(sp.get('audio')) if sp.get('audio') is not none else '—' }}</span></span>
+                    </span>
+                    {% endif %}
                 </div>
                 
                 {% if task.subtitle_qc_failed or task.asr_warning_message %}
@@ -360,7 +368,7 @@
                 <button type="button" class="btn btn-sm btn-outline-danger"
                         data-task-id="{{ task.id }}"
                         data-task-title="{{ display_title }}"
-                        onclick="confirmStopTask(this.dataset.taskId, this.dataset.taskTitle)">
+                        onclick="confirmStopTask(this.dataset.taskId, this.dataset.taskTitle, this)">
                     <i class="bi bi-stop-circle me-1"></i> 停止
                 </button>
             {% elif task.status == 'awaiting_manual_review' %}

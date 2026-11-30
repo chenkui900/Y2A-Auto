@@ -787,6 +787,171 @@ def _terminate_process(process, kill=False):
         pass
 
 
+_YTDLP_ALREADY_RE = re.compile(r'^\[download\]\s*(.+?)\s+has already been downloaded')
+_YTDLP_DESTINATION_RE = re.compile(r'^\[download\]\s*Destination:\s*(.+?)\s*$')
+_YTDLP_SIZE_RE = re.compile(r'^~?\s*([\d.]+)\s*([KMGT]?)i?B$', re.IGNORECASE)
+
+# DASH 下载时 yt-dlp 会给纯音频流分配这些 itag（Destination 形如 video.f251.webm）。
+# 用 itag 判定流类型比扩展名可靠：webm 既可能是视频也可能是音频。
+_YTDLP_AUDIO_ITAGS = {139, 140, 141, 171, 172, 249, 250, 251, 256, 258, 325, 328}
+_YTDLP_ITAG_RE = re.compile(r'\.f(\d+)\.[a-zA-Z0-9]+$')
+
+
+def _classify_stream(path):
+    """从 yt-dlp Destination 路径判定流类型：'audio' / 'video' / None。"""
+    if not path:
+        return None
+    m = _YTDLP_ITAG_RE.search(str(path))
+    if not m:
+        # 没有 itag（如单一格式 best）：从扩展名兜底判断纯音频
+        ext = os.path.splitext(str(path))[1].lower()
+        return 'audio' if ext in ('.m4a', '.mp3', '.aac', '.opus', '.ogg', '.wav') else None
+    itag = int(m.group(1))
+    return 'audio' if itag in _YTDLP_AUDIO_ITAGS else 'video'
+
+
+def _parse_yt_dlp_size(text):
+    """把 yt-dlp 输出的大小文本（如 '~311.00MiB'、'50.35MiB'、'1.20GiB'）转成字节数；解析失败返回 None。"""
+    if not text:
+        return None
+    m = _YTDLP_SIZE_RE.match(str(text).strip())
+    if not m:
+        return None
+    try:
+        value = float(m.group(1))
+    except ValueError:
+        return None
+    unit = m.group(2).upper()
+    mult = {'': 1, 'K': 1024, 'M': 1024 ** 2, 'G': 1024 ** 3, 'T': 1024 ** 4}[unit]
+    return value * mult
+
+
+def _file_size_on_disk(path):
+    try:
+        size = os.path.getsize(path)
+        return float(size) if size > 0 else None
+    except OSError:
+        return None
+
+
+class _CumulativeProgress:
+    """把 yt-dlp 多输出流（bestvideo+bestaudio）的百分比合成为整任务累计进度。
+
+    背景：yt-dlp 的 '[download] xx% of ~SIZE' 是「当前这条流」的进度——
+    视频流下完切音频流时从 0% 重新计，暂停续传重新拉起时也一样，
+    界面上看起来就像「没按暂停前的进度」，实际 .part 在正常续传。
+
+    合成方式：按 Destination 行识别每条流，各自的 expected 大小 × 当前比例
+    累加 / 总大小，得到整体比例（大小未知的流按已知流平均大小估计权重，
+    保证音视频两条流都计入「已下载」）；「has already been downloaded」的流
+    直接按磁盘文件大小计为已完成（跨重启续传时首条流不重下，靠这行还原进度）。
+    流内切换不回落（各流比例独立保留）；新流加入/大小补全导致分母变大的
+    回落是真实的双流加权值，与界面两行分流百分比一致。
+    """
+
+    def __init__(self, callback):
+        self._cb = callback
+        self.streams = {}  # destination path -> {'size': float|None, 'ratio': 0~1, 'kind': 'video'|'audio'|None}
+        self.current = None
+
+    def _set_current(self, path):
+        self.current = path
+        self.streams.setdefault(path, {
+            'size': None, 'ratio': 0.0, 'kind': _classify_stream(path),
+        })
+
+    def note_destination(self, path):
+        if path:
+            self._set_current(path)
+            # 真实流出现后丢弃此前的「未识别流」占位，避免污染加权分母
+            self.streams.pop('(未识别流)', None)
+
+    def note_already_downloaded(self, path):
+        """「xxx has already been downloaded」：按磁盘实际大小计为已完成。"""
+        if not path:
+            return
+        self._set_current(path)
+        st = self.streams[path]
+        size = _file_size_on_disk(path)
+        if size:
+            st['size'] = size
+        st['ratio'] = 1.0
+
+    def update(self, percent, total_bytes):
+        if not self.current:
+            self._set_current('(未识别流)')
+        st = self.streams[self.current]
+        if total_bytes:
+            st['size'] = total_bytes
+        try:
+            st['ratio'] = max(0.0, min(1.0, float(percent) / 100.0))
+        except (TypeError, ValueError):
+            pass
+
+    def overall_percent(self):
+        """整体已下载百分比 = 音视频双流按大小的加权综合。
+
+        某条流大小未知（还没开始下载、没见到 'of ~SIZE'）时，用已知流
+        的平均大小估计其权重——保证两条流都被计入分母，「已下载 xx%」
+        和界面上视频/音频两行的加权一致，不会只反映当前那条流。
+        完全拿不到任何大小信息时退化为等权平均。
+        """
+        entries = list(self.streams.values())
+        if not entries:
+            return None
+        known_sizes = [st['size'] for st in entries if st['size']]
+        avg_size = (sum(known_sizes) / len(known_sizes)) if known_sizes else None
+        weights = []
+        ratios = []
+        for st in entries:
+            size = st['size'] or avg_size
+            if not size or size <= 0:
+                size = 1.0
+            weights.append(size)
+            ratios.append(max(0.0, min(1.0, st['ratio'])))
+        total = sum(weights)
+        if total <= 0:
+            return None
+        done = sum(w * r for w, r in zip(weights, ratios))
+        return max(0.0, min(100.0, done / total * 100.0))
+
+    def stream_percents(self):
+        """返回 {'video': float|None, 'audio': float|None}：每条流各自的百分比。
+
+        同一类型若有多条流（重试/策略切换残留）取最大比例；未识别到该类流则为 None。
+        """
+        result = {'video': None, 'audio': None}
+        for st in self.streams.values():
+            kind = st.get('kind')
+            if kind not in ('video', 'audio'):
+                continue
+            pct = max(0.0, min(100.0, st['ratio'] * 100.0))
+            if result[kind] is None or pct > result[kind]:
+                result[kind] = pct
+        return result
+
+    def __call__(self, info):
+        if isinstance(info, dict):
+            self.update(info.get('percent'), info.get('total_bytes'))
+        # 整体百分比 = 双流按大小加权的真实值：流内切换不会回落（各流比例独立保留），
+        # 新流加入/大小补全导致分母变大的回落是合法的，与界面两行分流一致，不做钳制
+        overall = self.overall_percent()
+        if overall is not None:
+            try:
+                merged = dict(info)
+                merged['percent'] = round(overall, 2)
+                info = merged
+            except Exception:
+                pass
+        # 带上视频流/音频流各自百分比，供界面分两行显示
+        try:
+            info = dict(info)
+            info['stream_percents'] = self.stream_percents()
+        except Exception:
+            pass
+        self._cb(info)
+
+
 def _parse_and_report_progress(line, progress_callback, logger):
     """解析 yt-dlp 的 '[download]  xx% of ... at ... ETA ...' 行并通过 progress_callback 回调。"""
     if progress_callback is None:
@@ -805,7 +970,14 @@ def _parse_and_report_progress(line, progress_callback, logger):
                 download_speed = ""
                 eta = ""
                 if i + 2 < len(parts) and parts[i + 1] == 'of':
-                    file_size = parts[i + 2]
+                    # 大小可能带 '~' 前缀且与数字间有空格（如 'of ~  52.10MiB'），
+                    # 收集 'of' 之后到 'at' 之前的所有 token 拼成完整大小文本
+                    size_tokens = []
+                    for j in range(i + 2, len(parts)):
+                        if parts[j] == 'at':
+                            break
+                        size_tokens.append(parts[j])
+                    file_size = ''.join(size_tokens)
                 for j in range(i + 3, len(parts)):
                     if parts[j] == 'at' and j + 1 < len(parts):
                         download_speed = parts[j + 1]
@@ -815,6 +987,7 @@ def _parse_and_report_progress(line, progress_callback, logger):
                 progress_callback({
                     'percent': progress_percent,
                     'file_size': file_size,
+                    'total_bytes': _parse_yt_dlp_size(file_size),
                     'speed': download_speed,
                     'eta': eta,
                 })
@@ -836,6 +1009,10 @@ def _run_yt_dlp_dynamic(cmd, logger, cancel_event, controller, task_id, progress
     """
     short_id = task_id[:8] if task_id else '?'
     relaunch = 0
+    # 累计进度包装：状态在 while 循环（限速重拉）之间保持，同一次下载调用内有效；
+    # 外层重试/画质策略切换会重新进入本函数，状态随之重置，不会串味。
+    cumulative = _CumulativeProgress(progress_callback) if progress_callback is not None else None
+    report_progress = cumulative if cumulative is not None else progress_callback
     while True:
         rate = controller.per_task_rate_bytes()
         run_cmd = _apply_limit_rate(cmd, rate)
@@ -889,7 +1066,15 @@ def _run_yt_dlp_dynamic(cmd, logger, cancel_event, controller, task_id, progress
                     _terminate_process(process)
                     break
                 output_lines.append(line)
-                _parse_and_report_progress(line.strip(), progress_callback, logger)
+                stripped = line.strip()
+                if cumulative is not None:
+                    m_dest = _YTDLP_DESTINATION_RE.match(stripped)
+                    if m_dest:
+                        cumulative.note_destination(m_dest.group(1).strip('"'))
+                    m_already = _YTDLP_ALREADY_RE.match(stripped)
+                    if m_already:
+                        cumulative.note_already_downloaded(m_already.group(1).strip('"'))
+                _parse_and_report_progress(stripped, report_progress, logger)
         finally:
             try:
                 process.wait(timeout=5)

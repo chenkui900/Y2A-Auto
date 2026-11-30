@@ -869,11 +869,18 @@
                                                 <div class="settings-subcard">
                                                     <div class="settings-subcard-header">
                                                         <h5>全局模型</h5>
-                                                        <span class="settings-status-badge {{ 'is-success' if config.get('OPENAI_API_KEY') else 'is-warning' }}">
-                                                            {{ '已配置' if config.get('OPENAI_API_KEY') else '未配置' }}
+                                                        <span class="settings-status-badge {% if not config.get('OPENAI_ENABLED', True) %}is-neutral{% elif config.get('OPENAI_API_KEY') %}is-success{% else %}is-warning{% endif %}">
+                                                            {% if not config.get('OPENAI_ENABLED', True) %}已停用{% elif config.get('OPENAI_API_KEY') %}已配置{% else %}未配置{% endif %}
                                                         </span>
                                                     </div>
                                                     <div class="row g-3">
+                                                        <div class="col-12">
+                                                            <div class="form-check form-switch">
+                                                                <input class="form-check-input" type="checkbox" id="openai-enabled" name="OPENAI_ENABLED" {% if config.get('OPENAI_ENABLED', True) %}checked{% endif %}>
+                                                                <label class="form-check-label" for="openai-enabled">使用模型接口（启用全局模型）</label>
+                                                                <p class="help-text mb-0 mt-2">关闭后所有依赖全局模型的 AI 环节——元数据翻译、标签生成、分区推荐、智能分段、字幕翻译/质检的全局回退——都会跳过大模型调用，直接走默认流程（不再产生 API 请求和费用）。下方地址/密钥/模型名保留不丢失，重新打开开关即恢复。字幕翻译/质检专用端点若单独配置了密钥则不受此开关影响。</p>
+                                                            </div>
+                                                        </div>
                                                         <div class="col-12">
                                                             <div class="form-group">
                                                                 <label for="openai-url" class="form-label">接口地址</label>

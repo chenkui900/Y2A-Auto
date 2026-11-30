@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from .ai_enhancer import _request_json_object, _request_raw_text, get_openai_client
+from .config_manager import is_openai_enabled
 from .prompt_manager import get_smart_segment_system_prompt, get_boundary_refine_system_prompt
 from .speech_pipeline_settings import coerce_bool
 from .subtitle_pipeline_types import (
@@ -164,9 +165,9 @@ class AISegmentationConfig:
             boundary_window=int(app_config.get('AI_SEGMENTATION_BOUNDARY_WINDOW', 3) or 3),
             rhythm_enabled=coerce_bool(app_config.get('AI_SEGMENTATION_RHYTHM_ENABLED', False)),
         )
-        # 留空继承全局 OPENAI_*
+        # 留空继承全局 OPENAI_*；全局模型开关（OPENAI_ENABLED）关闭时不继承
         cfg.resolved_base_url = cfg.base_url or str(app_config.get('OPENAI_BASE_URL', '') or '').strip()
-        cfg.resolved_api_key = cfg.api_key or str(app_config.get('OPENAI_API_KEY', '') or '').strip()
+        cfg.resolved_api_key = cfg.api_key or (str(app_config.get('OPENAI_API_KEY', '') or '').strip() if is_openai_enabled(app_config) else '')
         cfg.resolved_model_name = cfg.model_name or str(app_config.get('OPENAI_MODEL_NAME', '') or '').strip()
         return cfg
 

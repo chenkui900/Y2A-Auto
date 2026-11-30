@@ -21,6 +21,8 @@ from .utils import (
 
 import openai
 
+from .config_manager import is_openai_enabled
+
 # Pre-compiled regex patterns for _pre_clean (performance optimization)
 _URL_PATTERNS = [
     re.compile(r'https?://[^\s\u4e00-\u9fff]+', re.IGNORECASE),
@@ -1086,7 +1088,7 @@ def translate_video_metadata(
         final_result["success"] = True
         return final_result
 
-    if not openai_config or not openai_config.get('OPENAI_API_KEY'):
+    if not openai_config or not openai_config.get('OPENAI_API_KEY') or not is_openai_enabled(openai_config):
         logger.warning("缺少OpenAI配置或API密钥，无法执行元数据翻译")
         final_result["failed_fields"] = {
             field_name: ["missing_openai_config"] for field_name in requested_fields
@@ -1212,7 +1214,7 @@ def generate_acfun_tags(title, description, openai_config=None, task_id=None, av
         logger.warning("缺少有效标题和简介，跳过标签生成")
         return []
 
-    if not openai_config or not openai_config.get('OPENAI_API_KEY'):
+    if not openai_config or not openai_config.get('OPENAI_API_KEY') or not is_openai_enabled(openai_config):
         logger.warning("缺少OpenAI配置或API密钥，跳过标签生成")
         return []
 
@@ -1757,7 +1759,7 @@ def _request_content_profile(
     scene_name: str,
     cover_path: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    if not openai_config or not openai_config.get("OPENAI_API_KEY"):
+    if not openai_config or not openai_config.get("OPENAI_API_KEY") or not is_openai_enabled(openai_config):
         return None
 
     client = get_openai_client(openai_config)
@@ -1887,7 +1889,7 @@ def _request_partition_selection(
     result_map: Dict[str, Dict[str, Any]] = {
         platform: _make_partition_selection(content_profile) for platform in platform_candidates
     }
-    if not openai_config or not openai_config.get("OPENAI_API_KEY") or not platform_candidates:
+    if not openai_config or not openai_config.get("OPENAI_API_KEY") or not is_openai_enabled(openai_config) or not platform_candidates:
         return result_map
 
     client = get_openai_client(openai_config)
@@ -2041,7 +2043,7 @@ def _recommend_partition_core(
     if not unresolved_partitions:
         return result_map
     content_profile = None
-    if openai_config.get("OPENAI_API_KEY"):
+    if openai_config.get("OPENAI_API_KEY") and is_openai_enabled(openai_config):
         use_cover = cover_path if include_cover_for_ai else None
         try:
             content_profile = _request_content_profile(

@@ -718,6 +718,21 @@ footer.footer-tight {
     white-space: nowrap;
 }
 
+/* DASH 双流下载进度：视频流 / 音频流各占一行 */
+.stream-progress-lines {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 1px;
+    font-size: 0.72rem;
+    line-height: 1.25;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.stream-line { display: block; color: #6c757d; }
+.stream-line [data-stream-video],
+.stream-line [data-stream-audio] { font-variant-numeric: tabular-nums; font-weight: 600; color: #0d6efd; }
+.stream-line[data-stream-line="audio"] [data-stream-audio] { color: #6f42c1; }
+
 /* 操作列按钮不换行 */
 .col-actions .d-flex {
     flex-wrap: nowrap !important;
@@ -1150,6 +1165,38 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
     attachColumnResizeHandles();
     initColumnResizeGlobalListeners();
 
+    // --- 操作按钮无刷新提交：行内表单改为 fetch 提交，成功后只局部刷新表格，不整页 reload ---
+    // 委托到 document 上绑定一次，SSE 局部刷新重建 DOM 后依然有效。
+    // 删除等带 confirm 的按钮：confirm 取消时根本不会触发 submit，无需特殊处理。
+    (function bindAjaxActionForms() {
+        if (window.__y2aAjaxFormsBound) return;
+        window.__y2aAjaxFormsBound = true;
+        document.addEventListener('submit', function (e) {
+            const form = e.target.closest('#tasksContent form');
+            if (!form || form.dataset.noAjax === '1') return;
+            e.preventDefault();
+            const submitBtn = form.querySelector('button[type="submit"], button:not([type])');
+            // 找到该按钮所属任务行：成功后只刷新这一行，不整表刷新
+            const row = form.closest('tr[data-task-id], .task-card[data-task-id]');
+            const taskId = row ? row.getAttribute('data-task-id') : null;
+            // 点击后按钮立即变状态：显示忙碌 spinner，用户马上有反馈，不等网络
+            const restoreBtn = setButtonBusy(submitBtn, '处理中');
+            fetch(form.action, {
+                method: 'POST',
+                body: new FormData(form),
+                redirect: 'follow',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            })
+                .then(res => {
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    // 只刷新该行 fragment：按钮会变成服务器确认后的新状态；
+                    // 整行被替换后 restoreBtn 作用在旧节点上，无害。
+                    if (taskId) return refreshTaskFragment(taskId);
+                })
+                .catch(() => { restoreBtn(); y2aAlert('操作失败，请重试'); });
+        });
+    })();
+
     // --- 固定布局：计算表格滚动区可用高度（工具栏吸顶、表头固定、内容内部滚动）---
     function syncTasksLayoutVars() {
         const scroller = document.querySelector('.modern-table-scroll');
@@ -1199,13 +1246,17 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         new bootstrap.Modal(document.getElementById('deleteTaskModal')).show();
     }
 
-    async function confirmStopTask(taskId, taskTitle) {
+    async function confirmStopTask(taskId, taskTitle, btnEl) {
         if (!(await y2aConfirm(`确定要停止任务 "${taskTitle}" 吗？\n(已下载的部分文件会被保留，下次点开始可尝试续传)`, { title: '停止任务', type: 'warning', confirmText: '停止任务' }))) return;
+        // 点击确认后按钮立即变状态（忙碌），不再整表刷新
+        const restoreBtn = setButtonBusy(btnEl, '停止中');
         const formData = new FormData();
         fetch(`/tasks/${taskId}/stop`, { method: 'POST', body: formData }).then(res => {
-            if (res.ok) setTimeout(() => window.location.reload(), 500);
-            else y2aAlert('停止任务失败');
-        }).catch(() => y2aAlert('网络错误'));
+            if (res.ok) {
+                // 只刷新该任务行：拿到服务器确认后的新按钮状态
+                if (taskId) refreshTaskFragment(taskId);
+            } else { restoreBtn(); y2aAlert('停止任务失败'); }
+        }).catch(() => { restoreBtn(); y2aAlert('网络错误'); });
     }
 
     function confirmClearAll() {
@@ -1417,7 +1468,8 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
 
         document.querySelectorAll(`[data-task-id="${escapedTaskId}"] [data-task-progress]`).forEach(el => {
             el.textContent = progressText;
-            el.classList.toggle('d-none', !progressText.trim());
+            // 下载中隐藏累计百分比文本（与「已下载 xx%」重复），上传等其他状态正常显示
+            el.classList.toggle('d-none', !progressText.trim() || isDownloadStatus);
             const wrap = el.closest('[data-task-progress-wrap]');
             // 下载/上传中即使暂时没有百分比文字，也要保留这一块（用来挂速度）
             if (wrap) wrap.classList.toggle('d-none', !progressText.trim() && !speedText);
@@ -1448,6 +1500,24 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
                 const dlPct = Math.round(pct * 10) / 10;
                 document.querySelectorAll(`[data-task-id="${escapedTaskId}"] [data-task-download]`).forEach(el => {
                     el.textContent = `已下载 ${dlPct}%`;
+                });
+            }
+        }
+
+        // 下载阶段：视频流/音频流各自百分比（DASH 双流），分两行实时刷新
+        if (isDownloadStatus && payload.stream_progress) {
+            let sp = payload.stream_progress;
+            if (typeof sp === 'string') {
+                try { sp = JSON.parse(sp); } catch (e) { sp = null; }
+            }
+            if (sp && (sp.video != null || sp.audio != null)) {
+                document.querySelectorAll(`[data-task-id="${escapedTaskId}"] [data-stream-progress-wrap]`).forEach(box => {
+                    box.classList.remove('d-none');
+                    const fmt = v => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
+                    const vEl = box.querySelector('[data-stream-video]');
+                    const aEl = box.querySelector('[data-stream-audio]');
+                    if (vEl) vEl.textContent = fmt(sp.video);
+                    if (aEl) aEl.textContent = fmt(sp.audio);
                 });
             }
         }
@@ -1698,7 +1768,7 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         queryAllWithin(root, '[onclick*="confirmClearAll"]').forEach(btn => { btn.onclick = confirmClearAll; });
         queryAllWithin(root, '[onclick*="confirmRetryFailed"]').forEach(btn => { btn.onclick = confirmRetryFailed; });
         queryAllWithin(root, '[onclick*="confirmStopTask"]').forEach(btn => {
-            btn.onclick = function() { confirmStopTask(this.dataset.taskId, this.dataset.taskTitle); };
+            btn.onclick = function() { confirmStopTask(this.dataset.taskId, this.dataset.taskTitle, this); };
         });
 
         const bindCopy = (cls, prefix, dataKey) => {

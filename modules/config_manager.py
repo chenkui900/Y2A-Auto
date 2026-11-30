@@ -108,6 +108,7 @@ DEFAULT_CONFIG = {
     "OPENAI_API_KEY": "",
     "OPENAI_BASE_URL": "https://api.openai.com/v1",
     "OPENAI_MODEL_NAME": "gpt-3.5-turbo",
+    "OPENAI_ENABLED": True,  # 全局模型接口开关：关闭后依赖全局模型的 AI 环节（翻译/标签/分区/分段/字幕回退）全部跳过大模型调用
     "OPENAI_THINKING_ENABLED": False,
     "OPENAI_TIMEOUT_SECONDS": 600,  # OpenAI API 请求超时秒数；思考模型输出可达64k token，建议不低于300
     # 兜底 AI 端点（可选）：当主端点 OPENAI_* 不可用（连接错误 / 超时 / 5xx）时自动切换。
@@ -483,6 +484,23 @@ def load_config():
     default_config = deepcopy(DEFAULT_CONFIG)
     save_config(default_config, config_path)
     return default_config
+
+def is_openai_enabled(app_config=None):
+    """全局模型接口开关（OPENAI_ENABLED，默认开启）。
+
+    app_config 携带该键时以其为准；未携带（历史代码里手工拼装的精简
+    openai_config 字典）时回读 config.json，保证「设置里关掉开关」
+    对所有调用路径都生效，不会因为某个调用点漏传键而失效。
+    """
+    if isinstance(app_config, dict) and 'OPENAI_ENABLED' in app_config:
+        try:
+            return bool(app_config['OPENAI_ENABLED'])
+        except Exception:
+            return True
+    try:
+        return bool(load_config().get('OPENAI_ENABLED', True))
+    except Exception:
+        return True
 
 def save_config(config, config_path=None):
     """

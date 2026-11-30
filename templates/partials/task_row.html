@@ -62,6 +62,7 @@
             {% endif %}
             {% set speed_text = task.progress_speed|format_speed %}
             {% set is_downloading = task.status == 'downloading' %}
+            {% set sp = task.stream_progress|stream_progress if is_downloading else {} %}
             {# 进度块：有百分比或有速度才显示，SSE 会实时把它展开/收起 #}
             {% set show_transfer = task.upload_progress or speed_text %}
             <span class="status-transfer{% if not show_transfer %} d-none{% endif %}" data-task-progress-wrap>
@@ -69,10 +70,17 @@
                     <span class="progress-bar progress-bar-striped progress-bar-animated"
                           data-pct="{{ (task.upload_progress or '')|replace('%','') }}"></span>
                 </span>
-                <span class="small text-muted text-nowrap{% if not task.upload_progress %} d-none{% endif %}" data-task-progress title="{{ task.upload_progress or '' }}">{{ task.upload_progress or '' }}</span>
+                {# 下载中隐藏累计百分比文本：进度信息已由「已下载 xx%」+ 双流行覆盖，避免重复 #}
+                <span class="small text-muted text-nowrap{% if not task.upload_progress or is_downloading %} d-none{% endif %}" data-task-progress title="{{ task.upload_progress or '' }}">{{ task.upload_progress or '' }}</span>
                 <span class="task-speed {% if is_downloading %}task-speed-down{% else %}task-speed-up{% endif %}{% if not speed_text %} d-none{% endif %}"
                       data-task-speed data-speed-direction="{{ 'down' if is_downloading else 'up' }}"
                       title="{% if is_downloading %}实时下载速度{% else %}实时上传速度{% endif %}">{{ '↓' if is_downloading else '↑' }} {{ speed_text }}</span>
+                {% if is_downloading %}
+                <span class="stream-progress-lines{% if sp.get('video') is none and sp.get('audio') is none %} d-none{% endif %}" data-stream-progress-wrap>
+                    <span class="stream-line" data-stream-line="video">视频 <span data-stream-video>{{ '%.1f'|format(sp.get('video')) if sp.get('video') is not none else '—' }}</span></span>
+                    <span class="stream-line" data-stream-line="audio">音频 <span data-stream-audio>{{ '%.1f'|format(sp.get('audio')) if sp.get('audio') is not none else '—' }}</span></span>
+                </span>
+                {% endif %}
             </span>
         </div>
     </td>
@@ -171,6 +179,7 @@
                 </form>
             {% endif %}
             {% if task.status == 'ready_for_upload' %}
+                {% set up_progress = task.upload_progress or '' %}
                 {% if task.preempted %}
                     <form method="post" action="{{ url_for('start_task_route', task_id=task.id) }}" class="d-inline">
                         <button type="submit" class="btn btn-sm btn-outline-success" title="继续处理（排到并发队列最前面）"><i class="bi bi-play-fill"></i></button>
@@ -179,6 +188,19 @@
                     <form method="post" action="{{ url_for('force_upload_task_route', task_id=task.id) }}" class="d-inline">
                         <button type="submit" class="btn btn-sm btn-outline-primary" title="立即上传"><i class="bi bi-cloud-arrow-up"></i></button>
                     </form>
+                    {% if up_progress.startswith('已退出上传队列') %}
+                    <form method="post" action="{{ url_for('resume_task_upload_queue_route', task_id=task.id) }}" class="d-inline">
+                        <button type="submit" class="btn btn-sm btn-outline-success" title="恢复排队（重新加入上传队列）">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+                    </form>
+                    {% else %}
+                    <form method="post" action="{{ url_for('pause_task_upload_queue_route', task_id=task.id) }}" class="d-inline">
+                        <button type="submit" class="btn btn-sm btn-outline-secondary" title="暂停排队（暂不参与上传队列，之后可恢复）">
+                            <i class="bi bi-pause-circle"></i>
+                        </button>
+                    </form>
+                    {% endif %}
                 {% endif %}
             {% endif %}
             {% if task.status in ['downloading', 'translating', 'tagging', 'partitioning', 'moderating', 'uploading', 'asr_transcribing', 'translating_subtitle', 'encoding_video', 'fetching_info'] %}
@@ -189,7 +211,7 @@
                 </form>
                 <button type="button" class="btn btn-sm btn-outline-warning" title="停止任务" 
                         data-task-id="{{ task.id }}" data-task-title="{{ task.video_title_translated or task.video_title_original }}"
-                        onclick="confirmStopTask(this.dataset.taskId, this.dataset.taskTitle)">
+                        onclick="confirmStopTask(this.dataset.taskId, this.dataset.taskTitle, this)">
                     <i class="bi bi-stop-fill"></i>
                 </button>
             {% endif %}

@@ -195,6 +195,42 @@ class UploadQueueSeparationTests(unittest.TestCase):
         self.assertLess(scan_block.index('promote_downloaded_pending_tasks'),
                         scan_block.index("pump_upload_queue('定时扫描')"))
 
+    # ---------- 恢复排队绕过全局暂停（单任务放行） ----------
+
+    def test_resume_queue_bypasses_global_upload_pause(self):
+        """全局上传暂停时，手动恢复排队的任务必须加入 bypass 名单，
+        否则 pump 会被全局暂停拦住，其他上传结束后它也不会自动开始。"""
+        tid = 'resume-bypass-1'
+        self.insert_task(tid, tm.TASK_STATES['READY_FOR_UPLOAD'],
+                         upload_progress=tm.QUEUE_RETIRED_MARK)
+        tm.clear_pause_bypass(tid)
+        with mock.patch.object(tm, 'is_upload_paused', return_value=True), \
+             mock.patch.object(tm, 'pump_upload_queue', return_value=0):
+            ok, _ = tm.resume_task_upload_queue(tid)
+        self.assertTrue(ok)
+        self.assertTrue(tm.task_pause_bypass_active(tid),
+                        '恢复排队后应加入绕过全局暂停名单')
+        tm.clear_pause_bypass(tid)
+
+    def test_resume_queue_no_bypass_when_upload_not_paused(self):
+        """全局上传未暂停时无需 bypass（正常队列补位即可）。"""
+        tid = 'resume-nobypass-2'
+        self.insert_task(tid, tm.TASK_STATES['READY_FOR_UPLOAD'],
+                         upload_progress=tm.QUEUE_RETIRED_MARK)
+        tm.clear_pause_bypass(tid)
+        with mock.patch.object(tm, 'is_upload_paused', return_value=False), \
+             mock.patch.object(tm, 'pump_upload_queue', return_value=0):
+            ok, _ = tm.resume_task_upload_queue(tid)
+        self.assertTrue(ok)
+        self.assertFalse(tm.task_pause_bypass_active(tid))
+
+    def test_queue_job_clears_bypass_on_finish(self):
+        """队列上传任务结束后必须清除 bypass，避免永久绕过全局暂停。"""
+        source = self._manager_source()
+        job_block = source.split('def _run_queued_upload_job(task_id):', 1)[1].split('class ', 1)[0]
+        finally_block = job_block.rsplit('finally:', 1)[1]
+        self.assertIn('clear_pause_bypass(task_id)', finally_block)
+
 
 if __name__ == '__main__':
     unittest.main()

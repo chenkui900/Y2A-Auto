@@ -217,7 +217,22 @@
                         <td class="title-clamp title-clamp-2">{{ t.title }}</td>
                         <td class="text-center">
                             <span class="badge bg-{{ task_status_color(t.status) }}">{{ task_status_display(t.status) }}</span>
+                            {% if t.status == 'uploading' and t.upload_progress %}
+                            <div class="small text-muted mt-1" title="上传进度">上传 {{ t.upload_progress }}</div>
+                            {% elif t.status in ('paused', 'failed') and t.download_ratio >= 1.0 and t.upload_progress and '%' in t.upload_progress %}
+                            <div class="small text-muted mt-1" title="上传中断前的进度">上传 {{ t.upload_progress }}<span class="text-danger">（已中断）</span></div>
+                            {% else %}
                             <div class="small text-muted mt-1">已下载 {{ '%g'|format((t.download_ratio * 100)|round(1)) }}%</div>
+                            {% if t.status == 'downloading' %}
+                            {% set sp = t.stream_progress|stream_progress %}
+                            {% if sp.get('video') is not none or sp.get('audio') is not none %}
+                            <div class="stream-progress-lines mt-1">
+                                <span class="stream-line" data-stream-line="video">视频 <span data-stream-video>{{ '%.1f'|format(sp.get('video')) if sp.get('video') is not none else '—' }}</span></span>
+                                <span class="stream-line" data-stream-line="audio">音频 <span data-stream-audio>{{ '%.1f'|format(sp.get('audio')) if sp.get('audio') is not none else '—' }}</span></span>
+                            </div>
+                            {% endif %}
+                            {% endif %}
+                            {% endif %}
                             {% set spd = t.progress_speed|format_speed %}
                             {% if spd %}
                             {% set is_dl = t.status == 'downloading' %}
@@ -302,6 +317,12 @@
 <style>
     .title-clamp-2 { -webkit-line-clamp: 2; line-clamp: 2; max-height: 2.8em; }
     .col-narrow { width: 52px; }
+
+    /* DASH 双流下载进度：视频流 / 音频流各占一行 */
+    .stream-progress-lines { display: flex; flex-direction: column; gap: 1px; font-size: 0.8rem; line-height: 1.3; }
+    .stream-line { color: #6c757d; }
+    .stream-line [data-stream-video], .stream-line [data-stream-audio] { font-variant-numeric: tabular-nums; font-weight: 600; color: #0d6efd; }
+    .stream-line[data-stream-line="audio"] [data-stream-audio] { color: #6f42c1; }
     
     /* 添加卡片悬浮动效 */
     .hover-card {

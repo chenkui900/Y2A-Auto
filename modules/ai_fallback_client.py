@@ -25,6 +25,7 @@ import httpx
 from openai import OpenAI, APIConnectionError, APITimeoutError, APIStatusError
 
 from modules.utils import normalize_openai_base_url
+from modules.config_manager import is_openai_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -593,7 +594,9 @@ def get_ai_client(openai_config):
             缺失的兜底字段会自动从全局配置补齐。
     """
     openai_config = _resolve_fallback_fields(openai_config)
-    primary = _build_endpoint("OPENAI_", openai_config)
+    # 全局模型接口开关（OPENAI_ENABLED）关闭：主端点不参与，
+    # 仅当单独配置了兜底端点时才有可用端点（否则下方抛「未配置任何可用 AI 端点」）。
+    primary = _build_endpoint("OPENAI_", openai_config) if is_openai_enabled(openai_config) else None
     endpoints = [primary] if primary else []
 
     # 兜底端点（可选）。设置页声明“兜底 URL / 模型留空则沿用主端点”，

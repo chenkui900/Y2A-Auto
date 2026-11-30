@@ -13,6 +13,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 import concurrent.futures
+
+from .config_manager import is_openai_enabled
 from collections import Counter
 from threading import Lock
 from modules.task_manager import TaskCancelledError
@@ -1985,11 +1987,12 @@ def create_translator_from_config(app_config: Dict, task_id: Optional[str] = Non
         )
         
         # 计算字幕翻译专用Base URL（优先使用SUBTITLE_OPENAI_BASE_URL，否则回退到OPENAI_BASE_URL）
-        subtitle_base_url = app_config.get('SUBTITLE_OPENAI_BASE_URL') or app_config.get('OPENAI_BASE_URL', 'https://api.openai.com/v1')
+        _global_ai_on = is_openai_enabled(app_config)
+        subtitle_base_url = app_config.get('SUBTITLE_OPENAI_BASE_URL') or (app_config.get('OPENAI_BASE_URL', 'https://api.openai.com/v1') if _global_ai_on else '')
 
-        # 计算字幕翻译专用Key/模型，未配置则回退通用值
-        subtitle_api_key = app_config.get('SUBTITLE_OPENAI_API_KEY') or app_config.get('OPENAI_API_KEY', '')
-        subtitle_model = app_config.get('SUBTITLE_OPENAI_MODEL_NAME') or app_config.get('OPENAI_MODEL_NAME', 'gpt-3.5-turbo')
+        # 计算字幕翻译专用Key/模型，未配置则回退通用值；全局模型开关关闭时不继承全局端点
+        subtitle_api_key = app_config.get('SUBTITLE_OPENAI_API_KEY') or (app_config.get('OPENAI_API_KEY', '') if _global_ai_on else '')
+        subtitle_model = app_config.get('SUBTITLE_OPENAI_MODEL_NAME') or (app_config.get('OPENAI_MODEL_NAME', 'gpt-3.5-turbo') if _global_ai_on else '')
         
         # 添加调试日志：检查配置值
         logger.debug(f"配置值检查 - subtitle_base_url: {subtitle_base_url is None}, subtitle_api_key: {subtitle_api_key is None}, subtitle_model: {subtitle_model is None}")

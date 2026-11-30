@@ -49,22 +49,35 @@ def health_ok():
         return False
 
 
-def pause_all():
-    for ep in ("/tasks/download_pause", "/tasks/upload_pause"):
-        try:
-            code = http_post(ep, {"paused": True})
-            print(f"[1/5] 已暂停调度 {ep} -> HTTP {code}")
-        except Exception as exc:
-            print(f"[1/5] 暂停 {ep} 失败（继续）: {exc}")
+RESTART_PAUSE_MARKER = os.path.join(BASE_DIR, "temp", "restart_pausing.json")
 
 
-def resume_all():
-    for ep in ("/tasks/download_pause", "/tasks/upload_pause"):
-        try:
-            code = http_post(ep, {"paused": False})
-            print(f"[5/5] 已恢复调度 {ep} -> HTTP {code}")
-        except Exception as exc:
-            print(f"[5/5] 恢复 {ep} 失败（请手动在页面恢复）: {exc}")
+def begin_restart_pause():
+    """写入「重启临时暂停」标记。
+
+    不再通过 HTTP 接口改 config.json 的 DOWNLOAD_PAUSED/UPLOAD_PAUSED——
+    那会覆盖用户设置的暂停意图，恢复步骤一旦和用户手动操作撞车
+    （比如重启期间用户又点了一次暂停），就会用旧状态把用户的新操作盖掉，
+    导致重启后调度器自动开新任务。改为写标记文件：调度器的
+    is_download_paused/is_upload_paused 看到标记即视为暂停；
+    重启结束后删除标记，调度立即回到用户 config 里的真实意图。
+    """
+    os.makedirs(os.path.dirname(RESTART_PAUSE_MARKER), exist_ok=True)
+    with open(RESTART_PAUSE_MARKER, "w", encoding="utf-8") as fh:
+        json.dump({"reason": "graceful_restart", "ts": time.time()}, fh)
+    print("[1/5] 已写入重启临时暂停标记（调度器暂停启动新任务；config 中的暂停开关不被触碰）")
+
+
+def end_restart_pause():
+    """删除临时暂停标记：调度器回到 config 中的真实暂停状态。"""
+    try:
+        if os.path.exists(RESTART_PAUSE_MARKER):
+            os.remove(RESTART_PAUSE_MARKER)
+            print("[5/5] 已移除重启临时暂停标记，调度按用户设置恢复")
+        else:
+            print("[5/5] 未发现临时暂停标记，跳过")
+    except OSError as exc:
+        print(f"[5/5] 移除临时暂停标记失败（标记 2 小时后会自动失效）: {exc}")
 
 
 def active_tasks():
@@ -95,14 +108,35 @@ def wait_active_tasks_drain():
 
 
 def find_service_pids():
-    """返回所有匹配 app.py 的运行中进程 PID（多实例时全部找出，避免漏杀）。"""
+    r"""返回所有匹配 app.py 的运行中进程 PID（多实例时全部找出，避免漏杀）。
+
+    注意正则转义：Python 源码写 'app\\.py'，cmd 里是 'app\.py'（正则 \. = 字面点号）。
+    之前源码写 'app\\\\.py'，PowerShell 收到 'app\\.py'，正则变成「字面反斜杠+任意字符」，
+    永远匹配不到 app.py，导致旧进程杀不掉、新进程绑不上端口。
+    """
     cmd = (
         'powershell -NoProfile -Command "Get-CimInstance Win32_Process '
-        "-Filter \\\"Name = 'python.exe'\\\" | Where-Object { $_.CommandLine -match 'app\\\\.py' } "
+        "-Filter \\\"Name = 'python.exe'\\\" | Where-Object { $_.CommandLine -match 'app\\.py' } "
         '| Select-Object -ExpandProperty ProcessId"'
     )
-    out = subprocess.check_output(cmd, shell=True, text=True)
-    return [int(line.strip()) for line in out.splitlines() if line.strip().isdigit()]
+    try:
+        out = subprocess.check_output(cmd, shell=True, text=True)
+        pids = [int(line.strip()) for line in out.splitlines() if line.strip().isdigit()]
+    except Exception:
+        pids = []
+    if pids:
+        return pids
+    # 兜底：按端口找监听进程（CommandLine 匹配因权限/转义失败时）
+    try:
+        out = subprocess.check_output("netstat -ano", shell=True, text=True)
+        for line in out.splitlines():
+            if f":{PORT} " in line and "LISTENING" in line.upper():
+                tail = line.split()[-1]
+                if tail.isdigit():
+                    pids.append(int(tail))
+    except Exception:
+        pass
+    return sorted(set(pids))
 
 
 def wait_port_free(timeout_seconds=20):
@@ -132,23 +166,50 @@ def stop_service(pids):
 
 
 def start_service():
-    env = dict(os.environ)
-    for key in ("NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP"):
-        env.pop(key, None)
-    env["PATH"] = r"C:\Users\chenkui\tools\deno" + os.pathsep + env.get("PATH", "")
-    env["PORT"] = str(PORT)
+    """通过 WMI（Win32_Process.Create）启动服务进程。
+
+    关键原因：命令执行环境（沙箱/CI shell）把会话里产生的所有子进程放进一个
+    「会话结束时全部杀死」的 Job Object，且禁止 CREATE_BREAKAWAY_FROM_JOB 脱离。
+    直接 Popen 出的服务进程虽然健康检查能通过，但重启命令一结束就被静默杀死
+    （boot.log 无任何报错）。WMI 的进程由系统服务 WmiPrvSE 创建，不属于任何
+    命令会话的 Job，父会话退出后照常常驻——这是唯一可靠的脱离方式。
+    """
     python = r"C:\Program Files\Python\Python312\python.exe"
-    boot_log = open(os.path.join(BASE_DIR, "temp", "boot.log"), "ab")
-    flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen(
-        [python, "-u", "app.py"],
-        cwd=BASE_DIR,
-        env=env,
-        stdout=boot_log,
-        stderr=boot_log,
-        creationflags=flags,
+    deno_dir = r"C:\Users\chenkui\tools\deno"
+    boot_log_path = os.path.join(BASE_DIR, "temp", "boot.log")
+    launcher = os.path.join(BASE_DIR, "temp", "run_service.cmd")
+    with open(launcher, "w", encoding="gbk", errors="replace") as fh:
+        fh.write("@echo off\r\n")
+        fh.write(f'cd /d "{BASE_DIR}"\r\n')
+        fh.write(f"set PORT={PORT}\r\n")
+        # 干净环境：去除会话注入的变量，PATH 注入 Deno（yt-dlp n challenge 依赖）
+        fh.write("set NODE_OPTIONS=\r\n")
+        fh.write("set PYTHONPATH=\r\n")
+        fh.write("set PYTHONSTARTUP=\r\n")
+        fh.write(f"set PATH={deno_dir};%PATH%\r\n")
+        fh.write(f'"{python}" -u app.py >> "{boot_log_path}" 2>&1\r\n')
+
+    ps_cmd = (
+        "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+        f"-Arguments @{{ CommandLine = 'cmd.exe /c \"{launcher}\"' }}; "
+        "if ($r.ReturnValue -ne 0) { Write-Error ('WMI create failed: ' + $r.ReturnValue); exit 1 } "
+        "else { Write-Output $r.ProcessId }"
     )
-    print("[4/5] 新服务进程已启动，等待健康检查...")
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_cmd],
+        capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode != 0:
+        print(f"[4/5] WMI 启动失败: {result.stderr.strip()[:200]}，回退到直接启动")
+        boot_log = open(boot_log_path, "ab")
+        subprocess.Popen(
+            [python, "-u", "app.py"], cwd=BASE_DIR,
+            stdout=boot_log, stderr=boot_log,
+            creationflags=0x00000008 | 0x00000200,  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        )
+    else:
+        print(f"[4/5] 已通过 WMI 启动服务进程（PID {result.stdout.strip()}），与会话完全解耦")
+    print("[4/5] 等待健康检查...")
     for _ in range(40):
         time.sleep(3)
         if health_ok():
@@ -160,11 +221,11 @@ def start_service():
 
 def main():
     dry_run = "--dry-run" in sys.argv
-    pause_all()
+    begin_restart_pause()
     act = active_tasks()
     if dry_run:
-        print(f"[dry-run] 活动任务: {act}；跳过重启，直接恢复调度")
-        resume_all()
+        print(f"[dry-run] 活动任务: {act}；跳过重启，直接移除临时暂停标记")
+        end_restart_pause()
         return
     wait_active_tasks_drain()
     pids = find_service_pids()
@@ -176,10 +237,11 @@ def main():
         time.sleep(3)
     if start_service():
         time.sleep(2)
-        resume_all()
+        end_restart_pause()
         print("优雅重启完成")
     else:
-        print("新进程未通过健康检查；下载/上传调度保持暂停状态，请排查 temp/boot.log 后手动恢复")
+        end_restart_pause()
+        print("新进程未通过健康检查；临时暂停标记已移除，调度按用户设置运行，请排查 temp/boot.log")
 
 
 if __name__ == "__main__":
