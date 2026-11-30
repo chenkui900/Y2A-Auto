@@ -452,6 +452,10 @@ def _thinking_control_style(client, create_kwargs) -> str:
 
     if host_matches('aliyuncs.com') and model_matches('qwen'):
         return 'qwen'
+    # 智谱 GLM（open.bigmodel.cn）：GLM-4.5+ 系列默认开思维链，注入
+    # thinking.type='disabled' 关闭（与 MiMo 相同的 body 形态，走 'mimo' 分支）。
+    if host_matches('bigmodel.cn') and model_matches('glm'):
+        return 'mimo'
     if host_matches('api.xiaomimimo.com') and model_matches('mimo'):
         return 'mimo'
     if host_matches('api.deepseek.com') and model_matches('deepseek'):

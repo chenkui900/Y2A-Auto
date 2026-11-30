@@ -76,4 +76,5 @@ _internal/
 fonts/*.otf
 
 # other dir
-workbuddy/
+.workbuddy/
+.workbuddy/memory/

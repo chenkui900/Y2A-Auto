@@ -83,6 +83,27 @@
                 <span id="uploadPauseToggleText">{{ '开始上传' if upload_paused|default(false) else '暂停上传' }}</span>
             </button>
 
+            <!-- 定时暂停上传：到指定时间点后自动暂停上传（不打断在跑的上传） -->
+            <div class="btn-group me-2" id="uploadSchedulePauseGroup">
+                <button type="button" class="btn btn-outline-danger" data-bs-toggle="dropdown" data-bs-auto-close="true"
+                        id="uploadSchedulePauseBtn"
+                        title="到指定时间点自动暂停上传：在跑的上传会自然跑完，之后不再开始新的上传；下载队列不受影响">
+                    <i class="bi bi-alarm"></i> 定时暂停
+                </button>
+                <div class="dropdown-menu shadow-sm" style="min-width: 230px;">
+                    <h6 class="dropdown-header">选择在几点几分暂停</h6>
+                    <div class="px-3 py-1">
+                        <input type="time" class="form-control form-control-sm" id="uploadSchedulePauseTime" step="60">
+                        <button type="button" class="btn btn-sm btn-danger w-100 mt-2" onclick="scheduleUploadPauseAtTime()">设定定时暂停</button>
+                        <div class="form-text small text-muted mt-1">所选时间早于当前时间时，视为明天该时间。</div>
+                    </div>
+                    <hr class="dropdown-divider">
+                    <button type="button" class="dropdown-item text-danger" onclick="cancelScheduledUploadPause()">
+                        <i class="bi bi-x-circle me-2"></i>取消定时暂停
+                    </button>
+                </div>
+            </div>
+
             {% if tasks %}
             <!-- 批量操作组 -->
             <div class="btn-group me-2">
@@ -138,6 +159,14 @@
     <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3 {{ '' if upload_paused|default(false) else 'd-none' }}" id="uploadPausedBanner" role="status">
         <i class="bi bi-pause-circle-fill"></i>
         <span>上传已暂停：当前正在上传的任务会自然跑完，之后不再开始新的上传（下载队列照常进行）。点上方「开始上传」恢复。</span>
+    </div>
+
+    <!-- 定时暂停上传提示条 -->
+    <div class="alert alert-info d-flex align-items-center gap-2 py-2 mb-3 d-none" id="uploadScheduledPauseBanner" role="status"
+         data-scheduled-at="{{ upload_scheduled_pause or '' }}" data-display="{{ upload_scheduled_pause_display or '' }}">
+        <i class="bi bi-alarm-fill"></i>
+        <span id="uploadScheduledPauseText"></span>
+        <button type="button" class="btn btn-sm btn-outline-danger ms-auto" onclick="cancelScheduledUploadPause()">取消定时暂停</button>
     </div>
 
     <!-- 跨页批量选择工具条 -->
@@ -2787,6 +2816,96 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         }
     }
 
+    // --- 定时暂停上传（到点后自动进入「暂停上传」状态，不打断在跑的上传） ---
+    function applyScheduledUploadPause(scheduledAtIso, display) {
+        const banner = document.getElementById('uploadScheduledPauseBanner');
+        if (!banner) return;
+        if (banner.dataset.timerId) { clearInterval(banner.dataset.timerId); banner.dataset.timerId = ''; }
+        const text = document.getElementById('uploadScheduledPauseText');
+        if (!scheduledAtIso) {
+            banner.classList.add('d-none');
+            if (text) text.textContent = '';
+            return;
+        }
+        banner.classList.remove('d-none');
+        const target = new Date(scheduledAtIso);
+        const updateText = () => {
+            if (!text) return;
+            const shown = display || scheduledAtIso.replace('T', ' ').slice(0, 16);
+            const diff = target - new Date();
+            let remain = '';
+            if (diff > 0) {
+                const totalMin = Math.floor(diff / 60000);
+                const h = Math.floor(totalMin / 60), m = totalMin % 60, s = Math.floor((diff % 60000) / 1000);
+                remain = h > 0 ? `${h} 小时 ${m} 分钟` : (totalMin > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`);
+            } else {
+                remain = '即将生效';
+            }
+            text.textContent = `上传将于 ${shown} 自动暂停（约 ${remain} 后）：到点时在跑的上传会自然跑完，之后不再开始新的上传；下载队列不受影响。`;
+        };
+        updateText();
+        banner.dataset.timerId = String(setInterval(updateText, 1000));
+    }
+
+    async function _postScheduledUploadPause(payload) {
+        const btn = document.getElementById('uploadSchedulePauseBtn');
+        const restoreButton = btn ? setButtonBusy(btn, '设置中...') : null;
+        try {
+            const res = await fetch('/tasks/upload_pause_schedule', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            let data = {};
+            try { data = await res.json(); } catch (e) { /* 非 JSON 响应 */ }
+            if (!res.ok || !data.success) {
+                await y2aAlert(data.message || '设置定时暂停失败，请稍后重试', { type: 'warning', title: '未能设置' });
+                return false;
+            }
+            applyScheduledUploadPause(data.scheduled_at, data.display);
+            await y2aAlert(data.message, { type: 'success', title: '定时暂停已设置' });
+            return true;
+        } catch (e) {
+            await y2aAlert('设置定时暂停时出错：' + (e.message || e), { type: 'danger', title: '出错了' });
+            return false;
+        } finally {
+            if (restoreButton) restoreButton();
+        }
+    }
+
+    async function scheduleUploadPauseAtTime() {
+        const input = document.getElementById('uploadSchedulePauseTime');
+        if (!input || !input.value) { y2aAlert('请先选择几点几分暂停', { type: 'warning', title: '未选择时间' }); return; }
+        const ok = await y2aConfirm(`确定要在 ${input.value} 自动暂停上传吗？`, {
+            title: '定时暂停上传',
+            type: 'warning',
+            confirmText: '设定',
+            detail: '到点时正在上传的任务会自然跑完（不中断、不丢进度），之后不会开始新的上传；下载队列照常进行。可随时取消定时暂停。'
+        });
+        if (!ok) return;
+        await _postScheduledUploadPause({ at_time: input.value });
+    }
+
+    async function cancelScheduledUploadPause() {
+        const btn = document.getElementById('uploadSchedulePauseBtn');
+        const restoreButton = btn ? setButtonBusy(btn, '取消中...') : null;
+        try {
+            const res = await fetch('/tasks/upload_pause_schedule_cancel', { method: 'POST' });
+            let data = {};
+            try { data = await res.json(); } catch (e) { /* 非 JSON 响应 */ }
+            if (!res.ok || !data.success) {
+                await y2aAlert(data.message || '取消定时暂停失败，请稍后重试', { type: 'warning', title: '未能取消' });
+                return;
+            }
+            applyScheduledUploadPause(null, null);
+            await y2aAlert(data.message, { type: 'success', title: '已取消' });
+        } catch (e) {
+            await y2aAlert('取消定时暂停时出错：' + (e.message || e), { type: 'danger', title: '出错了' });
+        } finally {
+            if (restoreButton) restoreButton();
+        }
+    }
+
     function confirmBatchDelete() {
         if (getSelectedCount() === 0) { y2aAlert('请先勾选要删除的任务'); return; }
         document.getElementById('batchDeleteCount').textContent = getSelectedCount();
@@ -2820,6 +2939,12 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         // 恢复上一页/上次的勾选状态（跨页选择保留），并同步「只选同状态」的锁定
         restoreSelectionFromStorage();
         restoreSelectionState();
+
+        // 恢复「定时暂停上传」横幅状态（服务端持久化的计划时间）
+        const schedBanner = document.getElementById('uploadScheduledPauseBanner');
+        if (schedBanner && schedBanner.dataset.scheduledAt) {
+            applyScheduledUploadPause(schedBanner.dataset.scheduledAt, schedBanner.dataset.display || '');
+        }
 
         // 导入Excel：提交时显示导入中状态，防止重复提交（入口已合并进「新建任务」的标签页）
         var importForm = document.querySelector('#addTaskExcelPane form');

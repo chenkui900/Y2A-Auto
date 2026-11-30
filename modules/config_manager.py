@@ -60,6 +60,7 @@ DEFAULT_CONFIG = {
     # 任务列表「暂停上传」开关的持久化状态：True 时不再启动新的上传（在跑的上传会自然跑完），
     # 下载调度不受影响；重启服务后保持暂停。
     "UPLOAD_PAUSED": False,
+    "UPLOAD_SCHEDULED_PAUSE_AT": None,  # 「定时暂停上传」计划时间（ISO 字符串；None=无计划）
     # 主动消息推送
     "NOTIFY_ENABLED": False,
     "NOTIFY_EVENT_TASK_ADDED": True,

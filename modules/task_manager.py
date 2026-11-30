@@ -402,12 +402,17 @@ def _load_upload_pause_state():
 
 
 def is_upload_paused():
-    """当前是否处于「暂停上传」状态。"""
+    """当前是否处于「暂停上传」状态（含到点的定时暂停自动触发）。"""
     global _upload_pause_state_loaded
     if not _upload_pause_state_loaded:
         with _UPLOAD_PAUSE_LOCK:
             if not _upload_pause_state_loaded:
                 _load_upload_pause_state()
+    # 定时暂停懒检查：计划时间已到时在这里自动触发（幂等，代价是一次时间比较）
+    try:
+        _consume_scheduled_upload_pause_if_due()
+    except Exception as exc:
+        logger.debug(f"定时暂停上传到点检查异常（忽略）: {exc}")
     return bool(_upload_paused) or _restart_pause_marker_active()
 
 
@@ -425,6 +430,91 @@ def set_upload_paused(paused, persist=True):
             logger.warning(f"保存暂停上传状态失败（本次运行内存中的状态仍然生效）: {exc}")
     logger.info("上传调度：%s", "已暂停（在跑的上传会自然结束，不再启动新的上传）" if _upload_paused else "已恢复，继续启动上传任务")
     return _upload_paused
+
+
+# ---------------------------------------------------------------------------
+# 「定时暂停上传」：用户选定一个时间，到点后自动进入与手动「暂停上传」完全一致
+# 的状态（在跑的上传自然跑完，不再启动新的上传；下载队列不受影响）。
+# - 计划时间持久化到 config.json（UPLOAD_SCHEDULED_PAUSE_AT，ISO 字符串），
+#   重启服务后仍然生效（超过计划时间后才首次检查会立即补触发）。
+# - 到点检查挂在 is_upload_paused() 的懒检查上：pump_upload_queue 每 30 秒扫描、
+#   每次上传收尾等高频路径都会调用它，无需独立定时线程也能可靠触发。
+# - 手动「暂停上传 / 开始上传」不清除计划；需要取消请显式调用取消接口。
+# ---------------------------------------------------------------------------
+_UPLOAD_SCHEDULED_LOCK = threading.Lock()
+_upload_scheduled_pause_at = None  # datetime 或 None
+_upload_scheduled_state_loaded = False
+
+
+def _load_scheduled_upload_pause_state():
+    """首次访问时从配置文件读一次，避免依赖模块加载顺序。"""
+    global _upload_scheduled_pause_at, _upload_scheduled_state_loaded
+    _upload_scheduled_pause_at = None
+    try:
+        from datetime import datetime as _dt
+        from .config_manager import load_config
+        raw = load_config().get('UPLOAD_SCHEDULED_PAUSE_AT')
+        if raw:
+            _upload_scheduled_pause_at = _dt.fromisoformat(str(raw))
+    except Exception as exc:  # 配置损坏时忽略计划，不影响正常调度
+        logger.debug(f"读取 UPLOAD_SCHEDULED_PAUSE_AT 失败，忽略定时暂停计划: {exc}")
+        _upload_scheduled_pause_at = None
+    _upload_scheduled_state_loaded = True
+
+
+def get_scheduled_upload_pause():
+    """当前设定的定时暂停上传时间（datetime）或 None。"""
+    global _upload_scheduled_state_loaded
+    if not _upload_scheduled_state_loaded:
+        with _UPLOAD_SCHEDULED_LOCK:
+            if not _upload_scheduled_state_loaded:
+                _load_scheduled_upload_pause_state()
+    return _upload_scheduled_pause_at
+
+
+def set_scheduled_upload_pause(at_dt):
+    """设置/取消定时暂停上传时间。at_dt 传 datetime 设置计划，传 None 取消。"""
+    global _upload_scheduled_pause_at, _upload_scheduled_state_loaded
+    with _UPLOAD_SCHEDULED_LOCK:
+        _upload_scheduled_pause_at = at_dt
+        _upload_scheduled_state_loaded = True
+    try:
+        from .config_manager import update_config
+        update_config({'UPLOAD_SCHEDULED_PAUSE_AT': at_dt.isoformat() if at_dt else None})
+    except Exception as exc:
+        logger.warning(f"保存定时暂停上传计划失败（本次运行内存中的状态仍然生效）: {exc}")
+    if at_dt:
+        logger.info(f"上传调度：将于 {at_dt.strftime('%Y-%m-%d %H:%M:%S')} 自动暂停上传（在跑的上传会自然跑完，不再启动新的上传）")
+    else:
+        logger.info("上传调度：已取消定时暂停上传计划")
+    return _upload_scheduled_pause_at
+
+
+def _consume_scheduled_upload_pause_if_due():
+    """到点检查：计划时间已到则自动暂停上传并清除计划。返回是否触发。"""
+    global _upload_scheduled_pause_at
+    at_dt = get_scheduled_upload_pause()
+    if at_dt is None:
+        return False
+    from datetime import datetime as _dt
+    if _dt.now() < at_dt:
+        return False
+    # 到点了：先在锁内原子清除计划（防止并发线程重复触发），再执行暂停
+    with _UPLOAD_SCHEDULED_LOCK:
+        if _upload_scheduled_pause_at is None or _dt.now() < _upload_scheduled_pause_at:
+            return False  # 计划已被其他线程处理或被改成了更晚的时间
+        _upload_scheduled_pause_at = None
+    try:
+        from .config_manager import update_config
+        update_config({'UPLOAD_SCHEDULED_PAUSE_AT': None})
+    except Exception as exc:
+        logger.debug(f"清除 UPLOAD_SCHEDULED_PAUSE_AT 失败（忽略）: {exc}")
+    if not is_upload_paused():
+        set_upload_paused(True)
+        logger.info("定时暂停上传：计划时间已到，已自动暂停上传（在跑的上传会自然跑完，不再启动新的上传）")
+    else:
+        logger.info("定时暂停上传：计划时间已到，上传本就处于暂停状态，计划已清除")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1087,7 +1177,11 @@ def _infer_completed_stages_from_task(task, config=None):
     completed = set()
     if task.get('metadata_json_path_local') or task.get('video_title_original') or task.get('description_original'):
         completed.add(PIPELINE_STAGE_FETCH_INFO)
-    if task.get('video_title_translated') or task.get('description_translated'):
+    # 仅当「按配置必需的翻译字段」全部存在有效译文时，才推断翻译阶段已完成。
+    # 只看「任一非空」会把「标题有译文但简介为空」的历史半成品误判为已完成：
+    # 每次拾起任务时 _get_completed_stages 会用推断结果覆盖检查点，
+    # 导致重置过的翻译阶段被再次跳过，任务在「跳过翻译→简介缺失→人工审核」间死循环。
+    if not _get_missing_required_translation_fields(task, config if config is not None else {}):
         completed.add(PIPELINE_STAGE_TRANSLATE_CONTENT)
     if task.get('tags_generated') is not None:
         completed.add(PIPELINE_STAGE_GENERATE_TAGS)

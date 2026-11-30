@@ -2682,12 +2682,17 @@ def tasks():
         scheduled_count = 0
 
     try:
-        from modules.task_manager import is_download_paused, is_upload_paused
+        from modules.task_manager import is_download_paused, is_upload_paused, get_scheduled_upload_pause
         download_paused = bool(is_download_paused())
         upload_paused = bool(is_upload_paused())
+        _upload_sched = get_scheduled_upload_pause()
+        upload_scheduled_pause = _upload_sched.isoformat() if _upload_sched else None
+        upload_scheduled_pause_display = _upload_sched.strftime('%Y-%m-%d %H:%M') if _upload_sched else None
     except Exception:
         download_paused = False
         upload_paused = False
+        upload_scheduled_pause = None
+        upload_scheduled_pause_display = None
 
     # 附加每个任务的本地文件总大小（供列表显示「文件总大小」）与上传耗时信息
     for _task in pagination_data.get('tasks') or []:
@@ -2707,7 +2712,9 @@ def tasks():
         bilibili_partition_mapping=bilibili_partition_mapping,
         scheduled_count=scheduled_count,
         download_paused=download_paused,
-        upload_paused=upload_paused
+        upload_paused=upload_paused,
+        upload_scheduled_pause=upload_scheduled_pause,
+        upload_scheduled_pause_display=upload_scheduled_pause_display
     )
 
 
@@ -4173,6 +4180,83 @@ def upload_pause_route():
         message += f'（当前 {active_count} 个任务正在运行）'
 
     return jsonify({'success': True, 'paused': paused, 'active_count': active_count, 'message': message})
+
+
+@app.route('/tasks/upload_pause_schedule', methods=['POST'])
+@login_required
+def upload_pause_schedule_route():
+    """「定时暂停上传」：选定时间，到点后自动进入「暂停上传」状态。
+
+    - 语义与手动「暂停上传」完全一致：到点时在跑的上传自然跑完（不打断），
+      之后不再开始新的上传；下载队列不受影响。
+    - 支持两种传参：delay_minutes（N 分钟后暂停）或 at_time（'HH:MM' 或
+      ISO 'YYYY-MM-DDTHH:MM'；仅 HH:MM 且早于当前时间时视为明天）。
+    - 计划持久化到 config.json（UPLOAD_SCHEDULED_PAUSE_AT），重启后仍生效。
+    """
+    from datetime import datetime, timedelta
+    from modules.task_manager import set_scheduled_upload_pause
+
+    payload = request.get_json(silent=True) or {}
+    delay_minutes = payload.get('delay_minutes')
+    at_time = payload.get('at_time')
+    now = datetime.now()
+    at_dt = None
+    try:
+        if delay_minutes is not None:
+            minutes = float(delay_minutes)
+            if minutes <= 0:
+                raise ValueError('延迟分钟数必须大于 0')
+            if minutes > 60 * 24 * 7:
+                raise ValueError('延迟时间过长（最长 7 天）')
+            at_dt = now + timedelta(minutes=minutes)
+        elif at_time:
+            text = str(at_time).strip()
+            if 'T' in text:
+                at_dt = datetime.fromisoformat(text)
+            else:
+                parts = text.split(':')
+                at_dt = now.replace(hour=int(parts[0]), minute=int(parts[1]), second=0, microsecond=0)
+                if at_dt <= now:
+                    at_dt += timedelta(days=1)
+            if at_dt <= now:
+                raise ValueError('计划时间必须晚于当前时间')
+        else:
+            return jsonify({'success': False, 'message': '缺少 delay_minutes 或 at_time 参数'}), 400
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': f'时间无效: {exc}'}), 400
+
+    try:
+        set_scheduled_upload_pause(at_dt)
+    except Exception as exc:
+        logger.error(f"设置定时暂停上传失败: {exc}")
+        return jsonify({'success': False, 'message': f'设置失败: {exc}'}), 500
+
+    total_sec = max(0, int((at_dt - now).total_seconds()))
+    hours, rem = divmod(total_sec, 3600)
+    minutes_r = rem // 60
+    remaining_text = (f'{hours} 小时 {minutes_r} 分钟' if hours else f'{minutes_r} 分钟')
+    display = at_dt.strftime('%Y-%m-%d %H:%M')
+    message = f'已设置定时暂停上传：{display} 自动暂停（约 {remaining_text} 后）。到点时在跑的上传会自然跑完，不再开始新的上传。'
+    return jsonify({
+        'success': True,
+        'scheduled_at': at_dt.isoformat(),
+        'display': display,
+        'seconds_remaining': total_sec,
+        'message': message,
+    })
+
+
+@app.route('/tasks/upload_pause_schedule_cancel', methods=['POST'])
+@login_required
+def upload_pause_schedule_cancel_route():
+    """取消「定时暂停上传」计划（不影响当前是否处于手动暂停状态）。"""
+    from modules.task_manager import set_scheduled_upload_pause
+    try:
+        set_scheduled_upload_pause(None)
+    except Exception as exc:
+        logger.error(f"取消定时暂停上传失败: {exc}")
+        return jsonify({'success': False, 'message': f'取消失败: {exc}'}), 500
+    return jsonify({'success': True, 'message': '已取消定时暂停上传计划，上传队列恢复常速调度'})
 
 
 @app.route('/tasks/clear_all', methods=['POST'])
