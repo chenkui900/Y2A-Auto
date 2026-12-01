@@ -295,6 +295,8 @@
                                 <select class="form-select" id="upload_target" name="upload_target">
                                     <option value="acfun" {% if default_target == 'acfun' %}selected{% endif %}>AcFun</option>
                                     <option value="bilibili" {% if default_target == 'bilibili' %}selected{% endif %}>bilibili</option>
+                                    <option value="douyin" {% if default_target == 'douyin' %}selected{% endif %}>抖音</option>
+                                    <option value="bili_douyin" {% if default_target == 'bili_douyin' %}selected{% endif %}>bilibili + 抖音（同时上传）</option>
                                     <option value="both" {% if default_target == 'both' %}selected{% endif %}>双平台（AcFun + bilibili）</option>
                                 </select>
                                 <div class="form-text">不选择时将使用系统默认平台</div>
@@ -319,6 +321,8 @@
                                 <select class="form-select" id="excel_upload_target" name="upload_target">
                                     <option value="acfun" {% if default_target2 == 'acfun' %}selected{% endif %}>AcFun</option>
                                     <option value="bilibili" {% if default_target2 == 'bilibili' %}selected{% endif %}>bilibili</option>
+                                    <option value="douyin" {% if default_target2 == 'douyin' %}selected{% endif %}>抖音</option>
+                                    <option value="bili_douyin" {% if default_target2 == 'bili_douyin' %}selected{% endif %}>bilibili + 抖音（同时上传）</option>
                                     <option value="both" {% if default_target2 == 'both' %}selected{% endif %}>双平台（AcFun + bilibili）</option>
                                 </select>
                             </div>

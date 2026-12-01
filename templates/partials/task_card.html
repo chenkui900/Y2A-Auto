@@ -206,6 +206,10 @@
                     <span class="badge-platform badge-platform-bilibili"><i class="bi bi-play-btn-fill"></i>bilibili</span>
                 {% elif target == 'both' %}
                     <span class="badge-platform badge-platform-both"><i class="bi bi-collection-play-fill"></i>双平台</span>
+                {% elif target == 'bili_douyin' %}
+                    <span class="badge-platform badge-platform-bili-douyin"><i class="bi bi-collection-play-fill"></i>bilibili + 抖音</span>
+                {% elif target == 'douyin' %}
+                    <span class="badge-platform badge-platform-douyin"><i class="bi bi-music-note-beamed"></i>抖音</span>
                 {% else %}
                     <span class="badge-platform badge-platform-acfun"><i class="bi bi-camera-video-fill"></i>AcFun</span>
                 {% endif %}
@@ -219,7 +223,7 @@
                     {% if ac_pid %}AcFun: {{ get_partition_name(ac_pid, 'acfun') or ac_pid }}{% if (not task.selected_partition_id_acfun) and task.recommended_partition_id_acfun %}<span class="text-secondary ms-1">(荐)</span>{% endif %}{% endif %}
                     {% if ac_pid and bili_pid %} / {% endif %}
                     {% if bili_pid %}bili: {{ get_partition_name(bili_pid, 'bilibili') or bili_pid }}{% if (not task.selected_partition_id_bilibili) and task.recommended_partition_id_bilibili %}<span class="text-secondary ms-1">(荐)</span>{% endif %}{% endif %}
-                {% elif target == 'bilibili' %}
+                {% elif target in ('bilibili', 'bili_douyin') %}
                     {% set bili_pid = task.selected_partition_id_bilibili or task.recommended_partition_id_bilibili or task.selected_partition_id or task.recommended_partition_id %}
                     {% if bili_pid %}
                         {{ get_partition_name(bili_pid, 'bilibili') or bili_pid }}
@@ -298,6 +302,19 @@
                     {% endif %}
                 {% else %}
                     <span class="badge bg-secondary">AC待上传</span>
+                {% endif %}
+            {% elif target == 'bili_douyin' and (task.bilibili_upload_response or task.douyin_upload_response) %}
+                {% set bili_result = parse_json(task.bilibili_upload_response) if task.bilibili_upload_response else {} %}
+                {% set dy_result = parse_json(task.douyin_upload_response) if task.douyin_upload_response else {} %}
+                {% if bili_result and bili_result.bvid %}
+                    <a href="{{ bili_result.url or ('https://www.bilibili.com/video/' ~ bili_result.bvid) }}" target="_blank" rel="noopener" class="badge bg-success text-decoration-none">{{ bili_result.bvid }}</a>
+                {% else %}
+                    <span class="badge bg-secondary">bili待上传</span>
+                {% endif %}
+                {% if dy_result and dy_result.aweme_id %}
+                    <a href="https://www.douyin.com/video/{{ dy_result.aweme_id }}" target="_blank" rel="noopener" class="badge bg-dark text-decoration-none">抖音{{ dy_result.aweme_id }}</a>
+                {% else %}
+                    <span class="badge bg-secondary">抖音待上传</span>
                 {% endif %}
             {% elif task.status == 'completed' and target == 'bilibili' and task.bilibili_upload_response %}
                 {% set upload_result = parse_json(task.bilibili_upload_response) %}
@@ -384,7 +401,7 @@
                     </form>
                 {% else %}
                     <form method="post" action="{{ url_for('force_upload_task_route', task_id=task.id) }}" class="m-0 p-0 d-inline">
-                        <button type="submit" class="btn btn-sm btn-success w-100"><i class="bi bi-cloud-upload me-1"></i> 上传到{{ '双平台' if target == 'both' else ('bilibili' if target == 'bilibili' else 'AcFun') }}</button>
+                        <button type="submit" class="btn btn-sm btn-success w-100"><i class="bi bi-cloud-upload me-1"></i> 上传到{{ '双平台' if target == 'both' else ('bilibili + 抖音' if target == 'bili_douyin' else ('bilibili' if target == 'bilibili' else ('抖音' if target == 'douyin' else 'AcFun'))) }}</button>
                     </form>
                 {% endif %}
             {% endif %}

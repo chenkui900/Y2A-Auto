@@ -6,6 +6,10 @@
 {% set default_target = (config.get('UPLOAD_TARGET_DEFAULT', 'acfun'))|lower %}
 {% if default_target == 'bilibili' %}
     {% set default_target_label = 'bilibili' %}
+{% elif default_target == 'douyin' %}
+    {% set default_target_label = '抖音' %}
+{% elif default_target == 'bili_douyin' %}
+    {% set default_target_label = 'bilibili + 抖音' %}
 {% elif default_target == 'both' %}
     {% set default_target_label = '双平台' %}
 {% else %}
@@ -193,6 +197,8 @@
                                                             <select name="UPLOAD_TARGET_DEFAULT" id="upload-target-default" class="form-select">
                                                                 <option value="acfun" {% if default_target == 'acfun' %}selected{% endif %}>AcFun</option>
                                                                 <option value="bilibili" {% if default_target == 'bilibili' %}selected{% endif %}>bilibili</option>
+                                                                <option value="douyin" {% if default_target == 'douyin' %}selected{% endif %}>抖音</option>
+                                                                <option value="bili_douyin" {% if default_target == 'bili_douyin' %}selected{% endif %}>bilibili + 抖音（同时上传）</option>
                                                                 <option value="both" {% if default_target == 'both' %}selected{% endif %}>双平台（AcFun + bilibili）</option>
                                                             </select>
                                                         </div>
@@ -417,6 +423,29 @@
                                                         </button>
                                                         <span class="ms-2" id="bili-qrcode-status-text"></span>
                                                     </div>
+                                                </div>
+                                            </div>
+                                        </article>
+
+                                        <article class="settings-card">
+                                            <div class="settings-card-header">
+                                                <div>
+                                                    <span class="section-eyebrow">平台账号</span>
+                                                    <h4>抖音账号</h4>
+                                                </div>
+                                            </div>
+                                            <div class="settings-card-body">
+                                                <div class="form-group">
+                                                    <label for="douyin-cookies" class="form-label">Cookies 文件路径</label>
+                                                    <input type="text" id="douyin-cookies" name="DOUYIN_COOKIES_PATH" value="{{ config.get('DOUYIN_COOKIES_PATH', 'cookies/douyin_cookies.json') }}" class="form-control">
+                                                    <p class="help-text">用浏览器扩展（如 Cookie-Editor）在已登录的 creator.douyin.com 页面导出 JSON 格式 Cookie，上传此文件。Cookie 失效时任务会报错提示重新上传。</p>
+                                                </div>
+                                                <div class="form-group">
+                                                    <label for="douyin-cookies-file" class="form-label">上传新的 Cookies 文件</label>
+                                                    <input type="file" id="douyin-cookies-file" name="douyin_cookies_file" class="form-control">
+                                                </div>
+                                                <div class="settings-inline-actions">
+                                                    <span class="help-text"><i class="bi bi-info-circle me-1"></i>抖音无公开投稿 API，系统通过浏览器自动化在创作者中心发布。</span>
                                                 </div>
                                             </div>
                                         </article>

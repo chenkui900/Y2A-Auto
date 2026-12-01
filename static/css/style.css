@@ -1006,6 +1006,16 @@ body {
     color: #fff;
     text-shadow: 0 1px 2px rgba(0,0,0,.15);
 }
+.badge-platform-douyin {
+    background-color: #161823;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,.15);
+}
+.badge-platform-bili-douyin {
+    background: linear-gradient(120deg, #FB7299 0%, #161823 100%);
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,.15);
+}
 
 /* 表格列宽设置（总和≤100%，避免出现横向滚动条）；实际宽度由 adjustTableColumns 按容器像素覆盖 */
 .tasks-table th.col-id { width: 7%; }

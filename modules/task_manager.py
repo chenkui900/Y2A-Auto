@@ -57,6 +57,7 @@ from .tag_presets import (
     BILIBILI_TAG_LIMIT,
     PLATFORM_ACFUN,
     PLATFORM_BILIBILI,
+    PLATFORM_DOUYIN,
     is_preset_tags_effective,
     merge_tags,
     parse_preset_tags,
@@ -850,12 +851,22 @@ PIPELINE_STAGE_ORDER = [
 
 UPLOAD_TARGET_ACFUN = 'acfun'
 UPLOAD_TARGET_BILIBILI = 'bilibili'
+UPLOAD_TARGET_DOUYIN = 'douyin'
 UPLOAD_TARGET_BOTH = 'both'
-VALID_UPLOAD_TARGETS = {UPLOAD_TARGET_ACFUN, UPLOAD_TARGET_BILIBILI, UPLOAD_TARGET_BOTH}
+UPLOAD_TARGET_BILI_DOUYIN = 'bili_douyin'  # bilibili + 抖音 同时并行上传
+VALID_UPLOAD_TARGETS = {
+    UPLOAD_TARGET_ACFUN, UPLOAD_TARGET_BILIBILI, UPLOAD_TARGET_DOUYIN,
+    UPLOAD_TARGET_BOTH, UPLOAD_TARGET_BILI_DOUYIN,
+}
 
 PARTITION_FIELD_MAP = {
     UPLOAD_TARGET_ACFUN: {'recommended': 'recommended_partition_id_acfun', 'selected': 'selected_partition_id_acfun'},
     UPLOAD_TARGET_BILIBILI: {'recommended': 'recommended_partition_id_bilibili', 'selected': 'selected_partition_id_bilibili'},
+    # 抖音没有分区概念；映射到 AcFun 字段仅为了让分区推荐流程可跑通（推荐结果抖音上传不使用）
+    UPLOAD_TARGET_DOUYIN: {'recommended': 'recommended_partition_id_acfun', 'selected': 'selected_partition_id_acfun'},
+    # 含 bilibili 的组合用 B站分区字段
+    UPLOAD_TARGET_BOTH: {'recommended': 'recommended_partition_id_bilibili', 'selected': 'selected_partition_id_bilibili'},
+    UPLOAD_TARGET_BILI_DOUYIN: {'recommended': 'recommended_partition_id_bilibili', 'selected': 'selected_partition_id_bilibili'},
 }
 
 _RESUME_RECOVERY_DONE = False
@@ -935,8 +946,12 @@ def _task_has_upload_response(task, upload_target=None):
     target = normalize_upload_target(upload_target or task.get('upload_target'))
     if target == UPLOAD_TARGET_BOTH:
         return bool(task.get('acfun_upload_response')) and bool(task.get('bilibili_upload_response'))
+    if target == UPLOAD_TARGET_BILI_DOUYIN:
+        return bool(task.get('bilibili_upload_response')) and bool(task.get('douyin_upload_response'))
     if target == UPLOAD_TARGET_BILIBILI:
         return bool(task.get('bilibili_upload_response'))
+    if target == UPLOAD_TARGET_DOUYIN:
+        return bool(task.get('douyin_upload_response'))
     return bool(task.get('acfun_upload_response'))
 
 def _task_has_platform_upload_response(task, platform):
@@ -945,6 +960,8 @@ def _task_has_platform_upload_response(task, platform):
     p = normalize_upload_target(platform)
     if p == UPLOAD_TARGET_BILIBILI:
         return bool(task.get('bilibili_upload_response'))
+    if p == UPLOAD_TARGET_DOUYIN:
+        return bool(task.get('douyin_upload_response'))
     return bool(task.get('acfun_upload_response'))
 
 def _build_task_notification_payload(task, overrides=None) -> dict:
@@ -963,20 +980,27 @@ def _build_task_notification_payload(task, overrides=None) -> dict:
         'subtitle_warning_message': str(merged_task.get('subtitle_warning_message') or '').strip(),
         'acfun_uploaded': bool(merged_task.get('acfun_upload_response')),
         'bilibili_uploaded': bool(merged_task.get('bilibili_upload_response')),
+        'douyin_uploaded': bool(merged_task.get('douyin_upload_response')),
     }
 
 def _get_upload_platforms_for_target(upload_target):
     target = normalize_upload_target(upload_target)
     if target == UPLOAD_TARGET_BOTH:
         return [UPLOAD_TARGET_ACFUN, UPLOAD_TARGET_BILIBILI]
+    if target == UPLOAD_TARGET_BILI_DOUYIN:
+        return [UPLOAD_TARGET_BILIBILI, UPLOAD_TARGET_DOUYIN]
     if target == UPLOAD_TARGET_BILIBILI:
         return [UPLOAD_TARGET_BILIBILI]
+    if target == UPLOAD_TARGET_DOUYIN:
+        return [UPLOAD_TARGET_DOUYIN]
     return [UPLOAD_TARGET_ACFUN]
 
 def _get_effective_metadata_limits(upload_target):
     target = normalize_upload_target(upload_target)
-    if target == UPLOAD_TARGET_BILIBILI:
+    if target in (UPLOAD_TARGET_BILIBILI, UPLOAD_TARGET_BILI_DOUYIN):
         return {'title_limit': 80, 'description_limit': 2000}
+    if target == UPLOAD_TARGET_DOUYIN:
+        return {'title_limit': 55, 'description_limit': 1000}
     return {'title_limit': 50, 'description_limit': 1000}
 
 def _get_pending_upload_platforms(task, upload_target=None):
@@ -1246,11 +1270,20 @@ def recover_interrupted_tasks_to_pending():
             upload_target = normalize_upload_target(row['upload_target'])
             has_acfun_resp = bool(row['acfun_upload_response'])
             has_bilibili_resp = bool(row['bilibili_upload_response'])
+            has_douyin_resp = bool(row['douyin_upload_response']) if 'douyin_upload_response' in row.keys() else False
             if upload_target == UPLOAD_TARGET_BOTH:
                 has_upload_resp = has_acfun_resp and has_bilibili_resp
                 has_partial_upload_resp = has_acfun_resp != has_bilibili_resp
+            elif upload_target == UPLOAD_TARGET_BILI_DOUYIN:
+                # 并行组合：一个平台成功、另一个未完成时，重新入队只补传未完成的平台
+                # （_get_pending_upload_platforms 会按各自 response 过滤），而不是标记失败
+                has_upload_resp = has_bilibili_resp and has_douyin_resp
+                has_partial_upload_resp = False
             elif upload_target == UPLOAD_TARGET_BILIBILI:
                 has_upload_resp = has_bilibili_resp
+                has_partial_upload_resp = False
+            elif upload_target == UPLOAD_TARGET_DOUYIN:
+                has_upload_resp = has_douyin_resp
                 has_partial_upload_resp = False
             else:
                 has_upload_resp = has_acfun_resp
@@ -1453,6 +1486,7 @@ def init_db():
         queue_priority INTEGER DEFAULT 0,
         acfun_upload_response TEXT,
         bilibili_upload_response TEXT,
+        douyin_upload_response TEXT,
         asr_warning_message TEXT,
         subtitle_warning_message TEXT,
         subtitle_quality_state TEXT
@@ -1510,6 +1544,11 @@ def init_db():
             # 上传开始时间：任务列表上传中显示「已耗时/剩余时间」用
             cursor.execute("ALTER TABLE tasks ADD COLUMN upload_started_at TIMESTAMP")
             logger.info("数据库升级：添加upload_started_at字段（上传开始时间）")
+            conn.commit()
+        if 'douyin_upload_response' not in columns:
+            # 抖音投稿响应（JSON：发布结果/发布时间等）
+            cursor.execute("ALTER TABLE tasks ADD COLUMN douyin_upload_response TEXT")
+            logger.info("数据库升级：添加douyin_upload_response字段（抖音投稿响应）")
             conn.commit()
         # 老库回填（每次启动都补一遍缺的）：下载阶段把百分比写在 upload_progress 文本里
         # （如「63.5%」），这里搬进数值列，避免后续进度文本被清空后算不出已下载多少。
@@ -2051,6 +2090,7 @@ def update_task(task_id, silent=False, suppress_notification=False, **kwargs):
         'scheduled_upload_at': 'scheduled_upload_at = ?',
         'acfun_upload_response': 'acfun_upload_response = ?',
         'bilibili_upload_response': 'bilibili_upload_response = ?',
+        'douyin_upload_response': 'douyin_upload_response = ?',
         'asr_warning_message': 'asr_warning_message = ?',
         'subtitle_warning_message': 'subtitle_warning_message = ?',
         'subtitle_quality_state': 'subtitle_quality_state = ?',
@@ -6842,6 +6882,7 @@ class TaskProcessor:
         if not self.config.get('RECOMMEND_PARTITION', False) or not (title or description): return True
         targets_to_recommend = []
         if upload_target == UPLOAD_TARGET_BOTH: targets_to_recommend = [UPLOAD_TARGET_ACFUN, UPLOAD_TARGET_BILIBILI]
+        elif upload_target == UPLOAD_TARGET_BILI_DOUYIN: targets_to_recommend = [UPLOAD_TARGET_BILIBILI]
         elif upload_target == UPLOAD_TARGET_BILIBILI: targets_to_recommend = [UPLOAD_TARGET_BILIBILI]
         else: targets_to_recommend = [UPLOAD_TARGET_ACFUN]
         platform_results = {}
@@ -7139,8 +7180,14 @@ class TaskProcessor:
                 if not task or task.get('status') == TASK_STATES['FAILED']: return
             if UPLOAD_TARGET_BILIBILI in pending_platforms: self._upload_to_bilibili(task_id, task_logger, subtitle_prepared=subtitle_prepared_in_this_round)
             return
+        if upload_target == UPLOAD_TARGET_BILI_DOUYIN:
+            self._upload_to_bili_douyin_parallel(task_id, task_logger, pending_platforms)
+            return
         if upload_target == UPLOAD_TARGET_BILIBILI:
             if UPLOAD_TARGET_BILIBILI in pending_platforms: self._upload_to_bilibili(task_id, task_logger)
+            return
+        if upload_target == UPLOAD_TARGET_DOUYIN:
+            if UPLOAD_TARGET_DOUYIN in pending_platforms: self._upload_to_douyin(task_id, task_logger)
             return
         if UPLOAD_TARGET_ACFUN in pending_platforms: self._upload_to_acfun(task_id, task_logger)
 
@@ -7184,12 +7231,12 @@ class TaskProcessor:
                 completed_stages = _mark_stage_done(task_id, completed_stages, PIPELINE_STAGE_MODERATE_CONTENT)
         return get_task(task_id) or task
 
-    def _upload_to_bilibili(self, task_id, task_logger, subtitle_prepared=False):
+    def _upload_to_bilibili(self, task_id, task_logger, subtitle_prepared=False, skip_delete_files=False):
         """平台上传（并发配额已在 _upload_to_target 统一占用，这里不再重复加锁）。"""
         task = get_task(task_id)
         if not task: return
         try:
-            self._do_upload_to_bilibili(task_id, task_logger, subtitle_prepared=subtitle_prepared)
+            self._do_upload_to_bilibili(task_id, task_logger, subtitle_prepared=subtitle_prepared, skip_delete_files=skip_delete_files)
         except TaskCancelledError: raise
         except Exception as e:
             _mark_failed_unless_interrupted(task_id, f"上传异常: {str(e)}")
@@ -7203,6 +7250,184 @@ class TaskProcessor:
         except TaskCancelledError: raise
         except Exception as e:
             _mark_failed_unless_interrupted(task_id, f"上传异常: {str(e)}")
+
+    def _upload_to_douyin(self, task_id, task_logger, subtitle_prepared=False, skip_delete_files=False):
+        """抖音平台上传（并发配额已在 _upload_to_target 统一占用，这里不再重复加锁）。"""
+        task = get_task(task_id)
+        if not task: return
+        try:
+            self._do_upload_to_douyin(task_id, task_logger, subtitle_prepared=subtitle_prepared, skip_delete_files=skip_delete_files)
+        except TaskCancelledError: raise
+        except Exception as e:
+            _mark_failed_unless_interrupted(task_id, f"抖音上传异常: {str(e)}")
+
+    def _parallel_upload_failure(self, task_id, task_logger, platform, parallel_ctx, error_message, **kwargs):
+        """单平台上传失败的落库守卫。
+
+        并行模式（parallel_ctx 不为 None）：只把失败记入共享结果表，不写终态 status，
+        由协调者在两平台都结束后统一判定；同时尊重「用户暂停/停止/让位」的中断语义。
+        串行模式：沿用原有 _mark_failed_unless_interrupted 行为。
+        """
+        if parallel_ctx is not None:
+            if is_task_cancelled(task_id) or is_task_pause_requested(task_id) or is_task_preempt_requested(task_id):
+                task_logger.info(f"{platform} 并行上传被中断，忽略失败标记: {error_message}")
+                parallel_ctx[platform] = {'success': False, 'error': error_message, 'interrupted': True}
+                return
+            task_logger.warning(f"{platform} 并行上传失败: {error_message}")
+            parallel_ctx[platform] = {'success': False, 'error': error_message}
+            # 失败原因也写库，方便界面展示；但不动 status
+            update_task(task_id, silent=True, **kwargs, error_message=error_message)
+        else:
+            _mark_failed_unless_interrupted(task_id, error_message, **kwargs)
+
+    def _upload_to_bili_douyin_parallel(self, task_id, task_logger, pending_platforms):
+        """bilibili + 抖音 并行上传协调器。
+
+        - 字幕准备只做一次（在两个平台线程启动前），避免重复重编码视频；
+        - 两个平台各自写自己的 *_upload_response，不写终态 status、不发通知；
+        - 等两者都结束后统一判定终态：任一成功即 COMPLETED（失败平台原因写入 error_message），
+          全部失败才 FAILED；被用户中断则跳过判定，交给统一收尾；
+        - 文件删除在两平台都完成后统一处理一次。
+        """
+        task = get_task(task_id)
+        if not task: return
+
+        # 共享结果表：线程各自写自己的键，GIL 下 dict 赋值原子，无需额外加锁
+        parallel_ctx = {}
+
+        # 先把任务置为上传中（两个平台线程不再各自写 status）
+        update_task(task_id, status=TASK_STATES['UPLOADING'], error_message=None, upload_progress='0.0%')
+
+        # 字幕准备只做一次：两平台共用同一个已处理视频
+        try:
+            self._prepare_subtitle_for_upload(task_id, task_logger)
+        except Exception as exc:
+            task_logger.warning(f"并行上传前字幕准备异常（继续上传）: {exc}")
+
+        threads = []
+
+        def _run(platform_name, fn):
+            try:
+                fn()
+            except TaskCancelledError:
+                parallel_ctx[platform_name] = {'success': False, 'error': '任务已取消', 'interrupted': True}
+            except Exception as exc:
+                parallel_ctx[platform_name] = {'success': False, 'error': f'上传异常: {exc}'}
+
+        if UPLOAD_TARGET_BILIBILI in pending_platforms:
+            t = threading.Thread(
+                target=_run,
+                args=('bilibili', lambda: self._upload_to_bilibili(
+                    task_id, task_logger, subtitle_prepared=True, skip_delete_files=True, parallel_ctx=parallel_ctx)),
+                name=f"upl_bili_{str(task_id)[:8]}", daemon=True)
+            threads.append(t)
+        if UPLOAD_TARGET_DOUYIN in pending_platforms:
+            t = threading.Thread(
+                target=_run,
+                args=('douyin', lambda: self._upload_to_douyin(
+                    task_id, task_logger, subtitle_prepared=True, skip_delete_files=True, parallel_ctx=parallel_ctx)),
+                name=f"upl_douyin_{str(task_id)[:8]}", daemon=True)
+            threads.append(t)
+
+        for t in threads: t.start()
+        for t in threads: t.join()
+
+        # 用户中断：交给统一收尾，不写终态
+        if is_task_cancelled(task_id) or is_task_pause_requested(task_id) or is_task_preempt_requested(task_id):
+            task_logger.info("并行上传被用户中断，跳过终态判定，交给统一收尾")
+            return
+
+        # 汇总两平台结果（只统计本次参与的平台）
+        success_platforms = [p for p in parallel_ctx if parallel_ctx[p].get('success')]
+        failed_infos = [f"{p}: {parallel_ctx[p].get('error')}" for p in parallel_ctx if not parallel_ctx[p].get('success')]
+
+        # upload_id：优先 bilibili 的 bvid，否则抖音的 aweme_id
+        upload_id_value = (
+            (parallel_ctx.get('bilibili') or {}).get('upload_id')
+            or (parallel_ctx.get('douyin') or {}).get('upload_id')
+            or None
+        )
+
+        if success_platforms:
+            error_msg = ("部分平台上传失败（" + "；".join(failed_infos) + "），成功的平台已上线") if failed_infos else None
+            update_task(task_id, status=TASK_STATES['COMPLETED'], error_message=error_msg, upload_progress=None, upload_id=upload_id_value)
+            task_logger.info(f"并行上传完成：成功 {success_platforms}" + (f"；失败 {failed_infos}" if failed_infos else ""))
+            # 文件删除：两平台都结束后统一处理一次（有平台成功才删，与原串行逻辑一致）
+            try:
+                if self.config.get('DELETE_DOWNLOAD_FILES_AFTER_UPLOAD', False):
+                    delete_task_files(task_id)
+            except Exception: pass
+        else:
+            update_task(task_id, status=TASK_STATES['FAILED'], error_message="并行上传全部失败：" + "；".join(failed_infos), upload_progress=None)
+            task_logger.error(f"并行上传全部失败：{failed_infos}")
+
+    def _do_upload_to_douyin(self, task_id, task_logger, subtitle_prepared=False, skip_delete_files=False, parallel_ctx=None):
+        from modules.douyin_uploader import DouyinUploader, DOUYIN_TITLE_LIMIT, DOUYIN_DESCRIPTION_LIMIT
+        task = get_task(task_id)
+        if not task: return
+        if parallel_ctx is None:
+            update_task(task_id, status=TASK_STATES['UPLOADING'], error_message=None)
+        video_path = task.get('video_path_local', '') if task else ''
+        title = (task.get('video_title_translated', '') or task.get('video_title_original', '')) if task else ''
+        description = (task.get('description_translated', '') or task.get('description_original', '')) if task else ''
+        if not video_path or not os.path.exists(video_path):
+            youtube_url = task.get('youtube_url', '') if task else ''
+            if not youtube_url:
+                self._parallel_upload_failure(task_id, task_logger, 'douyin', parallel_ctx, "无法获取YouTube URL，无法下载视频")
+                return
+            try:
+                _download_ok = self._download_video_file(task_id, youtube_url, task_logger)
+            except TaskDeferredError:
+                return
+            if not _download_ok:
+                return
+            task = get_task(task_id)
+            video_path = task.get('video_path_local', '') if task else ''
+        if parallel_ctx is None:
+            update_task(task_id, status=TASK_STATES['UPLOADING'], error_message=None)
+        if not subtitle_prepared:
+            task = self._prepare_subtitle_for_upload(task_id, task_logger) or task
+            video_path = task.get('video_path_local', '') if task else video_path
+        tags = resolve_upload_tags(self.config, task.get('tags_generated') if task else None, PLATFORM_DOUYIN, logger_obj=task_logger)
+        douyin_cookies_path = resolve_cookie_file_path(path_value=self.config.get('DOUYIN_COOKIES_PATH', 'cookies/douyin_cookies.json'), default_relative_path='cookies/douyin_cookies.json', service_name='Douyin', logger_obj=task_logger, allow_json_txt_fallback=True)
+        missing_params = []
+        if not video_path or not os.path.exists(video_path): missing_params.append("video_path")
+        if not title: missing_params.append("title")
+        if missing_params:
+            self._parallel_upload_failure(task_id, task_logger, 'douyin', parallel_ctx, f"抖音上传参数不完整，缺少: {', '.join(missing_params)}")
+            return
+        if not os.path.exists(douyin_cookies_path):
+            self._parallel_upload_failure(task_id, task_logger, 'douyin', parallel_ctx, f"抖音 Cookies 文件不存在（{douyin_cookies_path}），请到设置页上传 creator.douyin.com 的 Cookie 文件")
+            return
+        try:
+            uploader = DouyinUploader(cookie_file=douyin_cookies_path, headless=bool(self.config.get('DOUYIN_HEADLESS', True)))
+            cancel_event = get_task_cancel_event(task_id)
+            success, result = uploader.upload_video(
+                video_file_path=video_path,
+                title=(title or '')[:DOUYIN_TITLE_LIMIT],
+                description=(description or '')[:DOUYIN_DESCRIPTION_LIMIT],
+                tags=tags,
+                cover_file_path=task.get('cover_path_local', '') if task else '',
+                task_id=task_id,
+                cancel_event=cancel_event,
+                visibility=str(self.config.get('DOUYIN_VISIBILITY', '公开') or '公开'),
+            )
+            if success:
+                response_json = json.dumps(result, ensure_ascii=False)
+                if parallel_ctx is not None:
+                    # 并行模式：只写自己的 response，终态由协调者统一判定
+                    update_task(task_id, douyin_upload_response=response_json, silent=True)
+                    parallel_ctx['douyin'] = {'success': True, 'response': response_json, 'upload_id': str((result or {}).get('aweme_id') or '').strip() or None}
+                else:
+                    update_task(task_id, status=TASK_STATES['COMPLETED'], douyin_upload_response=response_json, upload_id=str((result or {}).get('aweme_id') or '').strip() or None)
+                    try:
+                        if not skip_delete_files and self.config.get('DELETE_DOWNLOAD_FILES_AFTER_UPLOAD', False) and _get_task_upload_target(task) == UPLOAD_TARGET_DOUYIN: delete_task_files(task_id)
+                    except Exception: pass
+            else:
+                self._parallel_upload_failure(task_id, task_logger, 'douyin', parallel_ctx, f"抖音上传失败: {(result or {}).get('error') or result}")
+        except TaskCancelledError: raise
+        except Exception as e:
+            self._parallel_upload_failure(task_id, task_logger, 'douyin', parallel_ctx, f"抖音上传异常: {str(e)}")
 
     def _do_upload_to_acfun(self, task_id, task_logger, subtitle_prepared=False):
         from modules.acfun_uploader import AcfunUploader
@@ -7295,11 +7520,12 @@ class TaskProcessor:
         except Exception as e:
             _mark_failed_unless_interrupted(task_id, f"上传异常: {str(e)}")
 
-    def _do_upload_to_bilibili(self, task_id, task_logger, subtitle_prepared=False):
+    def _do_upload_to_bilibili(self, task_id, task_logger, subtitle_prepared=False, skip_delete_files=False, parallel_ctx=None):
         from modules.bilibili_uploader import BilibiliUploader
         task = get_task(task_id)
         if not task: return
-        update_task(task_id, status=TASK_STATES['UPLOADING'], upload_progress='0.0%', error_message=None)
+        if parallel_ctx is None:
+            update_task(task_id, status=TASK_STATES['UPLOADING'], upload_progress='0.0%', error_message=None)
         video_path = task.get('video_path_local', '') if task else ''
         cover_path = task.get('cover_path_local', '') if task else ''
         title = (task.get('video_title_translated', '') or task.get('video_title_original', '')) if task else ''
@@ -7310,7 +7536,7 @@ class TaskProcessor:
         if not video_path or not os.path.exists(video_path):
             youtube_url = task.get('youtube_url', '') if task else ''
             if not youtube_url:
-                update_task(task_id, status=TASK_STATES['FAILED'], error_message="无法获取YouTube URL，无法下载视频", upload_progress=None)
+                self._parallel_upload_failure(task_id, task_logger, 'bilibili', parallel_ctx, "无法获取YouTube URL，无法下载视频", upload_progress=None)
                 return
             try:
                 _download_ok = self._download_video_file(task_id, youtube_url, task_logger)
@@ -7329,7 +7555,8 @@ class TaskProcessor:
         if not subtitle_prepared:
             task = self._prepare_subtitle_for_upload(task_id, task_logger) or task
             video_path = task.get('video_path_local', '') if task else video_path
-        update_task(task_id, status=TASK_STATES['UPLOADING'], upload_progress='0.0%', error_message=None)
+        if parallel_ctx is None:
+            update_task(task_id, status=TASK_STATES['UPLOADING'], upload_progress='0.0%', error_message=None)
         tags = resolve_upload_tags(self.config, task.get('tags_generated') if task else None, PLATFORM_BILIBILI, logger_obj=task_logger)
         metadata_path = task.get('metadata_json_path_local', '') if task else ''
         original_url = task.get('youtube_url', '') if task else ''
@@ -7374,14 +7601,14 @@ class TaskProcessor:
         if not partition_id: missing_params.append("partition_id")
         if not bilibili_cookies_path: missing_params.append("BILIBILI_COOKIES_PATH")
         if missing_params:
-            update_task(task_id, status=TASK_STATES['FAILED'], error_message=f"上传参数不完整，缺少: {', '.join(missing_params)}", upload_progress=None)
+            self._parallel_upload_failure(task_id, task_logger, 'bilibili', parallel_ctx, f"上传参数不完整，缺少: {', '.join(missing_params)}", upload_progress=None)
             return
         if not os.path.exists(bilibili_cookies_path):
-            update_task(task_id, status=TASK_STATES['FAILED'], error_message=f"Bilibili Cookies文件不存在: {bilibili_cookies_path}", upload_progress=None)
+            self._parallel_upload_failure(task_id, task_logger, 'bilibili', parallel_ctx, f"Bilibili Cookies文件不存在: {bilibili_cookies_path}", upload_progress=None)
             return
         is_valid, error_msg = validate_cookies(bilibili_cookies_path, "Bilibili")
         if not is_valid:
-            update_task(task_id, status=TASK_STATES['FAILED'], error_message=f"Bilibili Cookies无效: {error_msg}", upload_progress=None)
+            self._parallel_upload_failure(task_id, task_logger, 'bilibili', parallel_ctx, f"Bilibili Cookies无效: {error_msg}", upload_progress=None)
             return
         try:
             uploader = BilibiliUploader(cookie_file=bilibili_cookies_path)
@@ -7418,16 +7645,24 @@ class TaskProcessor:
                 if is_task_cancelled(task_id):
                     task_logger.warning("任务已被停止，但平台侧上传已完成：保持停止状态，不再标记为已完成")
                     return
-                update_task(task_id, status=TASK_STATES['COMPLETED'], bilibili_upload_response=json.dumps(result, ensure_ascii=False), upload_progress=None, upload_id=str((result or {}).get('bvid') or '').strip() or None)
+                response_json = json.dumps(result, ensure_ascii=False)
+                upload_id_value = str((result or {}).get('bvid') or '').strip() or None
+                if parallel_ctx is not None:
+                    # 并行模式：只写自己的 response（不写终态 status / upload_progress）
+                    update_task(task_id, bilibili_upload_response=response_json, silent=True)
+                    parallel_ctx['bilibili'] = {'success': True, 'response': response_json, 'upload_id': upload_id_value}
+                else:
+                    update_task(task_id, status=TASK_STATES['COMPLETED'], bilibili_upload_response=response_json, upload_progress=None, upload_id=upload_id_value)
+                    try:
+                        if not skip_delete_files and self.config.get('DELETE_DOWNLOAD_FILES_AFTER_UPLOAD', False) and _get_task_upload_target(task) != UPLOAD_TARGET_ACFUN: delete_task_files(task_id)
+                    except Exception: pass
+                # 加入合集与终态无关，两种模式都执行
                 self._maybe_add_to_bilibili_season(task_id, result, task_logger)
-                try:
-                    if self.config.get('DELETE_DOWNLOAD_FILES_AFTER_UPLOAD', False) and _get_task_upload_target(task) != UPLOAD_TARGET_ACFUN: delete_task_files(task_id)
-                except Exception: pass
             else:
-                _mark_failed_unless_interrupted(task_id, f"上传失败: {result}", upload_progress=None)
+                self._parallel_upload_failure(task_id, task_logger, 'bilibili', parallel_ctx, f"上传失败: {result}", upload_progress=None)
         except TaskCancelledError: raise
         except Exception as e:
-            _mark_failed_unless_interrupted(task_id, f"上传异常: {str(e)}", upload_progress=None)
+            self._parallel_upload_failure(task_id, task_logger, 'bilibili', parallel_ctx, f"上传异常: {str(e)}", upload_progress=None)
 
     def _maybe_add_to_bilibili_season(self, task_id, upload_result, task_logger):
         """B 站上传成功后，按任务来源（source_name）自动加入/创建同名合集。

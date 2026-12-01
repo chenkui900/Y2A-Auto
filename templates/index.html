@@ -247,8 +247,12 @@
                             {% if t.upload_id %}
                                 {% if (t.upload_target or 'acfun') == 'both' %}
                                     <span class="badge bg-success text-decoration-none">{{ t.upload_id }}</span>
+                                {% elif (t.upload_target or 'acfun') == 'bili_douyin' %}
+                                    <span class="badge bg-dark text-decoration-none" title="bilibili + 抖音已发布">{{ t.upload_id }}</span>
                                 {% elif (t.upload_target or 'acfun') == 'bilibili' %}
                                     <a href="https://www.bilibili.com/video/{{ t.upload_id }}" target="_blank" rel="noopener" class="badge bg-success text-decoration-none">{{ t.upload_id }}</a>
+                                {% elif (t.upload_target or 'acfun') == 'douyin' %}
+                                    <span class="badge bg-dark text-decoration-none" title="抖音已发布">{{ t.upload_id }}</span>
                                 {% else %}
                                     <a href="https://www.acfun.cn/v/ac{{ t.upload_id }}" target="_blank" rel="noopener" class="badge bg-success text-decoration-none">AC{{ t.upload_id }}</a>
                                 {% endif %}

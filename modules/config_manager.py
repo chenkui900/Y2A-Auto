@@ -91,6 +91,9 @@ DEFAULT_CONFIG = {
     "YOUTUBE_COOKIES_PATH": "cookies/yt_cookies.txt", # 相对于项目根目录
     "ACFUN_COOKIES_PATH": "cookies/ac_cookies.json", # AcFun Cookie文件路径
     "BILIBILI_COOKIES_PATH": "cookies/bili_cookies.json", # bilibili Cookie 文件路径
+    "DOUYIN_COOKIES_PATH": "cookies/douyin_cookies.json", # 抖音 Cookie文件路径（creator.douyin.com）
+    "DOUYIN_HEADLESS": True, # 抖音上传浏览器是否无头运行
+    "DOUYIN_VISIBILITY": "公开", # 抖音作品可见范围：公开 / 私密
     # B 站合集自动管理：上传成功后按任务来源（监控配置名）自动创建并加入同名合集
     "BILIBILI_SEASON_ENABLED": True,
     # CookieCloud（首版仅用于手动拉取 YouTube Cookies）
@@ -413,7 +416,7 @@ def load_config():
 
                 upload_target_before = config.get('UPLOAD_TARGET_DEFAULT')
                 upload_target_normalized = str(upload_target_before or 'acfun').strip().lower()
-                if upload_target_normalized not in ('acfun', 'bilibili', 'both'):
+                if upload_target_normalized not in ('acfun', 'bilibili', 'douyin', 'both', 'bili_douyin'):
                     upload_target_normalized = 'acfun'
                 config['UPLOAD_TARGET_DEFAULT'] = upload_target_normalized
                 upload_target_changed = config['UPLOAD_TARGET_DEFAULT'] != upload_target_before
@@ -576,7 +579,7 @@ def update_config(new_config):
                 )
             elif key == 'UPLOAD_TARGET_DEFAULT':
                 target = str(new_config[key]).strip().lower()
-                current_config[key] = target if target in ('acfun', 'bilibili', 'both') else 'acfun'
+                current_config[key] = target if target in ('acfun', 'bilibili', 'douyin', 'both', 'bili_douyin') else 'acfun'
             elif key == 'YOUTUBE_DOWNLOAD_QUALITY_MODE':
                 current_config[key] = normalize_youtube_download_quality_mode(new_config[key])
             elif key == 'YOUTUBE_DOWNLOAD_MAX_HEIGHT':

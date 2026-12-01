@@ -159,7 +159,7 @@
                                             <span class="badge bg-secondary"><i class="bi bi-stars"></i> bili推荐</span>
                                         {% endif %}
                                     {% endif %}
-                                {% elif target == 'bilibili' %}
+                                {% elif target in ('bilibili', 'bili_douyin') %}
                                     {% set bili_pid = task.selected_partition_id_bilibili or task.recommended_partition_id_bilibili or task.selected_partition_id or task.recommended_partition_id %}
                                     {% if bili_pid %}
                                         <span class="badge bg-info">{{ get_partition_name(bili_pid, 'bilibili') or bili_pid }}</span>
@@ -209,7 +209,7 @@
                                         data-task-title="{{ task.video_title_translated or task.video_title_original }}"
                                         onclick="confirmForceUpload(this.dataset.taskId, this.dataset.taskTitle)">
                                     {% set target = (task.upload_target or 'acfun')|lower %}
-                                    <i class="bi bi-upload"></i> 强制上传到{{ '双平台' if target == 'both' else ('bilibili' if target == 'bilibili' else 'AcFun') }}
+                                    <i class="bi bi-upload"></i> 强制上传到{{ '双平台' if target == 'both' else ('bilibili + 抖音' if target == 'bili_douyin' else ('bilibili' if target == 'bilibili' else ('抖音' if target == 'douyin' else 'AcFun'))) }}
                                 </button>
                                 <button type="button" class="btn btn-outline-danger"
                                         data-task-id="{{ task.id }}"

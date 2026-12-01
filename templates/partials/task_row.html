@@ -96,8 +96,12 @@
     <td class="col-platform text-center">
         {% if task.upload_target == 'both' %}
             <span class="badge bg-primary">双平台</span>
+        {% elif task.upload_target == 'bili_douyin' %}
+            <span class="badge bg-dark">bilibili + 抖音</span>
         {% elif task.upload_target == 'bilibili' %}
             <span class="badge bg-info text-dark">bilibili</span>
+        {% elif task.upload_target == 'douyin' %}
+            <span class="badge bg-dark">抖音</span>
         {% else %}
             <span class="badge bg-danger">AcFun</span>
         {% endif %}

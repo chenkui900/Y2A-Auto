@@ -750,6 +750,7 @@ def _persist_settings_uploads(form_data: dict, uploads: dict):
         'youtube_cookies_file': ('yt_cookies.txt', 'YOUTUBE_COOKIES_PATH', 'cookies/yt_cookies.txt', 'YouTube'),
         'acfun_cookies_file': ('ac_cookies.json', 'ACFUN_COOKIES_PATH', 'cookies/ac_cookies.json', 'AcFun'),
         'bilibili_cookies_file': ('bili_cookies.json', 'BILIBILI_COOKIES_PATH', 'cookies/bili_cookies.json', 'Bilibili'),
+        'douyin_cookies_file': ('douyin_cookies.json', 'DOUYIN_COOKIES_PATH', 'cookies/douyin_cookies.json', '抖音'),
     }
 
     for field_name, payload in uploads.items():
@@ -2293,7 +2294,7 @@ def index():
         )
         cur.execute(
             "SELECT id, video_title_translated, video_title_original, status, updated_at, upload_target, "
-            "acfun_upload_response, bilibili_upload_response, "
+            "acfun_upload_response, bilibili_upload_response, douyin_upload_response, "
             f"{_recent_ratio_expr} AS dl_ratio, upload_progress, progress_speed, stream_progress "
             "FROM tasks "
             f"ORDER BY CASE WHEN status = ? THEN 2 WHEN {_recent_ratio_expr} > 0 THEN 0 ELSE 1 END ASC, "
@@ -2321,6 +2322,21 @@ def index():
                     resp = json.loads(r[7]) if r[7] else None
                     if isinstance(resp, dict):
                         upload_id = resp.get('bvid') or resp.get('aid')
+                elif upload_target == 'bili_douyin':
+                    resp_b = json.loads(r[7]) if r[7] else None
+                    resp_d = json.loads(r[8]) if r[8] else None
+                    bv = resp_b.get('bvid') if isinstance(resp_b, dict) else None
+                    dy = resp_d.get('aweme_id') if isinstance(resp_d, dict) else None
+                    if bv and dy:
+                        upload_id = f"{bv} / 抖音{dy}"
+                    elif bv:
+                        upload_id = bv
+                    elif dy:
+                        upload_id = f"抖音{dy}"
+                elif upload_target == 'douyin':
+                    resp = json.loads(r[8]) if r[8] else None
+                    if isinstance(resp, dict):
+                        upload_id = resp.get('aweme_id') or resp.get('published_at')
                 else:
                     resp = json.loads(r[6]) if r[6] else None
                     if isinstance(resp, dict):
@@ -2335,10 +2351,10 @@ def index():
                 'upload_target': upload_target,
                 'upload_id': upload_id,
                 # 首页也显示已下载比例（SQL 里已按同一口径算好，已完成按 100%）
-                'download_ratio': 1.0 if r[3] == TASK_STATES['COMPLETED'] else float(r[8] or 0.0),
-                'upload_progress': r[9],
-                'progress_speed': r[10],
-                'stream_progress': r[11],
+                'download_ratio': 1.0 if r[3] == TASK_STATES['COMPLETED'] else float(r[9] or 0.0),
+                'upload_progress': r[10],
+                'progress_speed': r[11],
+                'stream_progress': r[12],
             })
 
         conn.close()
@@ -2750,6 +2766,9 @@ def task_fragment(task_id):
 
 def _missing_upload_partition_labels(task, config):
     upload_target = str(task.get('upload_target') or 'acfun').lower()
+    if upload_target == 'douyin':
+        # 抖音没有分区概念，不需要分区前置校验
+        return []
     recommend_enabled = str(config.get('RECOMMEND_PARTITION', False)).strip().lower() in ('true', '1', 'on', 'yes')
     missing = []
 
@@ -2765,7 +2784,7 @@ def _missing_upload_partition_labels(task, config):
         if not fixed_acfun_pid and not acfun_partition and not recommend_enabled:
             missing.append('AcFun 分区')
 
-    if upload_target in ('bilibili', 'both'):
+    if upload_target in ('bilibili', 'both', 'bili_douyin'):
         fixed_bili_pid = str(config.get('FIXED_PARTITION_ID_BILIBILI', '') or '').strip()
         bili_partition = str(
             task.get('selected_partition_id_bilibili')
@@ -3020,7 +3039,7 @@ def edit_task(task_id):
         if upload_target == 'both':
             partition_id_acfun = partition_id_acfun or legacy_partition_id
             partition_id_bilibili = partition_id_bilibili or legacy_partition_id
-        elif upload_target == 'bilibili':
+        elif upload_target in ('bilibili', 'bili_douyin'):
             partition_id_bilibili = partition_id_bilibili or legacy_partition_id
         else:
             partition_id_acfun = partition_id_acfun or legacy_partition_id
@@ -3076,7 +3095,7 @@ def edit_task(task_id):
         if action == 'force_upload':
             config = load_config()
             upload_target = str((updated_task or task).get('upload_target') or 'acfun').lower()
-            platform_name = '双平台' if upload_target == 'both' else ('bilibili' if upload_target == 'bilibili' else 'AcFun')
+            platform_name = '双平台' if upload_target == 'both' else ('bilibili + 抖音' if upload_target == 'bili_douyin' else ('bilibili' if upload_target == 'bilibili' else ('抖音' if upload_target == 'douyin' else 'AcFun')))
             missing_partitions = _missing_upload_partition_labels(updated_task or task, config)
             if missing_partitions:
                 flash(f'请先选择{ "、".join(missing_partitions) }，或开启分区推荐后再继续上传。', 'danger')
@@ -3098,7 +3117,7 @@ def edit_task(task_id):
     upload_target = str(task.get('upload_target') or 'acfun').lower()
     acfun_id_mapping = _load_acfun_partition_mapping()
     bilibili_id_mapping = _build_bilibili_partition_mapping()
-    id_mapping = bilibili_id_mapping if upload_target == 'bilibili' else acfun_id_mapping
+    id_mapping = bilibili_id_mapping if upload_target in ('bilibili', 'bili_douyin') else acfun_id_mapping
     
     # 准备标签字符串
     tags_string = ""
@@ -3213,7 +3232,7 @@ def add_task_via_extension():
         else:
             upload_target = str(upload_target).strip().lower()
 
-        if upload_target not in ('acfun', 'bilibili', 'both'):
+        if upload_target not in ('acfun', 'bilibili', 'douyin', 'both', 'bili_douyin'):
             return jsonify({'success': False, 'message': '无效的投稿平台参数'}), 400
         
         # 判断是否为播放列表URL
@@ -3623,7 +3642,7 @@ def batch_upload_tasks_route():
     data = request.get_json() or {}
     task_ids = data.get('task_ids', [])
     upload_target = str(data.get('upload_target') or '').strip().lower()
-    if upload_target and upload_target not in ('acfun', 'bilibili', 'both'):
+    if upload_target and upload_target not in ('acfun', 'bilibili', 'douyin', 'both', 'bili_douyin'):
         return jsonify({'success': False, 'message': f'无效的上传目标: {upload_target}'}), 400
 
     if not task_ids:
@@ -3898,7 +3917,7 @@ def batch_partition_tasks_route():
             update_data['selected_partition_id_acfun'] = acfun_pid
             update_data['selected_partition_id'] = acfun_pid # 兼容旧字段
             
-        if upload_target in ('bilibili', 'both') and bilibili_pid:
+        if upload_target in ('bilibili', 'both', 'bili_douyin') and bilibili_pid:
             update_data['selected_partition_id_bilibili'] = bilibili_pid
             if upload_target == 'bilibili':
                 update_data['selected_partition_id'] = bilibili_pid # 兼容旧字段
@@ -4410,7 +4429,7 @@ def force_upload_task_route(task_id):
     # 获取当前配置
     config = load_config()
     upload_target = str(task.get('upload_target') or 'acfun').lower()
-    platform_name = '双平台' if upload_target == 'both' else ('bilibili' if upload_target == 'bilibili' else 'AcFun')
+    platform_name = '双平台' if upload_target == 'both' else ('bilibili + 抖音' if upload_target == 'bili_douyin' else ('bilibili' if upload_target == 'bilibili' else ('抖音' if upload_target == 'douyin' else 'AcFun')))
     missing_partitions = _missing_upload_partition_labels(task, config)
     if missing_partitions:
         flash(f'请先选择{ "、".join(missing_partitions) }，或开启分区推荐后再继续上传。', 'danger')

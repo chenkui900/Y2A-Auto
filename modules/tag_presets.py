@@ -33,12 +33,17 @@ ACFUN_TAG_MAX_LEN = 10
 BILIBILI_TAG_LIMIT = 12
 #: bilibili 单标签字数上限
 BILIBILI_TAG_MAX_LEN = 20
+#: 抖音话题数量上限（正文最多 5 个话题较稳妥）
+DOUYIN_TAG_LIMIT = 5
+#: 抖音单话题字数上限
+DOUYIN_TAG_MAX_LEN = 20
 
 #: 配置侧保存的预设标签数量上限；超出部分不落盘（AcFun 只会用前 6 个）
 PRESET_TAG_MAX_COUNT = BILIBILI_TAG_LIMIT
 
 PLATFORM_ACFUN = 'acfun'
 PLATFORM_BILIBILI = 'bilibili'
+PLATFORM_DOUYIN = 'douyin'
 
 #: 预设标签的分隔符：换行 / 半角与全角逗号 / 顿号 / 半角与全角分号。
 #: 与监控关键词、WHISPER_TIMESTAMP_GRANULARITIES 等既有配置同属「分隔字符串」惯例。
@@ -47,11 +52,13 @@ TAG_SPLIT_RE = re.compile(r'[\n\r,，、;；]+')
 _PLATFORM_LIMITS = {
     PLATFORM_ACFUN: (ACFUN_TAG_LIMIT, ACFUN_TAG_MAX_LEN),
     PLATFORM_BILIBILI: (BILIBILI_TAG_LIMIT, BILIBILI_TAG_MAX_LEN),
+    PLATFORM_DOUYIN: (DOUYIN_TAG_LIMIT, DOUYIN_TAG_MAX_LEN),
 }
 
 _PLATFORM_LABELS = {
     PLATFORM_ACFUN: 'AcFun',
     PLATFORM_BILIBILI: 'bilibili',
+    PLATFORM_DOUYIN: '抖音',
 }
 
 
