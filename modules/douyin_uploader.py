@@ -302,6 +302,51 @@ class DouyinUploader:
                     if cover_file_path and os.path.isfile(cover_file_path):
                         logger.info('提示：抖音暂不强制自定义封面，使用平台自动封面')
 
+                    # 关闭可能遮挡发布按钮的提示弹窗（如「我知道了」）
+                    try:
+                        popup_btn = _first_visible(page, [
+                            'button:has-text("我知道了")',
+                            'text=我知道了',
+                        ], timeout_ms=1500)
+                        if popup_btn:
+                            popup_btn.click()
+                            logger.info('已关闭提示弹窗')
+                    except Exception:
+                        pass
+
+                    # 等待平台内容检测完成（「检测中」消失）：
+                    # 检测未完成时点击发布会被抖音静默忽略，页面直接重置
+                    logger.info('等待平台视频检测完成...')
+                    detect_deadline = time.time() + 180
+                    detect_timeout = True
+                    while time.time() < detect_deadline:
+                        self._check_cancel(cancel_event)
+                        try:
+                            det = page.locator('text=检测中').first
+                            if not det.is_visible():
+                                detect_timeout = False
+                                break
+                        except Exception:
+                            detect_timeout = False
+                            break
+                        if not _short_sleep(3, cancel_event, logger):
+                            raise KeyboardInterrupt('任务已取消')
+                    if detect_timeout:
+                        logger.warning('等待检测超时（180秒），仍尝试发布')
+
+                    # 校验检测结果：被判定搬运/重复等内容检测失败时，抖音会静默拦截发布
+                    try:
+                        fail_tip = page.locator('text=检测失败').first
+                        if fail_tip.is_visible():
+                            shot = self._save_debug_screenshot(page, task_id, 'detect_failed')
+                            result['error'] = '平台作品检测失败（可能被判定为搬运/重复内容），抖音禁止发布该视频'
+                            if shot:
+                                result['screenshot'] = shot
+                            logger.error(result['error'])
+                            return False, result
+                    except Exception:
+                        pass
+
                     # 点击发布
                     publish_btn = _first_visible(page, [
                         'button:has-text("发布"):not(:has-text("定时")):not(:has-text("草稿"))',
@@ -315,8 +360,37 @@ class DouyinUploader:
                             result['screenshot'] = shot
                         logger.error(result['error'])
                         return False, result
-                    publish_btn.click()
+                    try:
+                        publish_btn.click(timeout=5000)
+                    except Exception as click_err:
+                        logger.warning(f'常规点击发布失败，尝试强制点击: {click_err}')
+                        try:
+                            publish_btn.evaluate('el => el.click()')
+                        except Exception:
+                            pass
                     logger.info('已点击发布按钮')
+
+                    # 点击后快速校验：若页面立即重置回空上传页（出现「点击上传」），
+                    # 说明发布被前端拦截，用 JS 找可见的发布按钮再触发一次
+                    _short_sleep(1.5, cancel_event, logger)
+                    try:
+                        page_reset = page.locator('text=点击上传').first.is_visible()
+                    except Exception:
+                        page_reset = False
+                    if page_reset:
+                        logger.warning('点击发布后页面被重置回上传页，尝试 JS 触发发布')
+                        try:
+                            page.evaluate('''() => {
+                                const btns = [...document.querySelectorAll('button')];
+                                const b = btns.find(x => {
+                                    const t = (x.innerText || '').trim();
+                                    return x.offsetParent !== null && (t === '作品发布' ||
+                                        (t.includes('发布') && !t.includes('定时') && !t.includes('草稿') && !t.includes('视频') && !t.includes('图文')));
+                                });
+                                if (b) b.click();
+                            }''')
+                        except Exception as js_err:
+                            logger.warning(f'JS 触发发布失败: {js_err}')
 
                     # 等待发布成功提示或跳转到内容管理页
                     success_selectors = [
@@ -343,9 +417,18 @@ class DouyinUploader:
                         if not _short_sleep(2, cancel_event, logger):
                             raise KeyboardInterrupt('任务已取消')
                     if not published:
-                        # 发布按钮点击后页面无反应：可能是表单校验失败
+                        # 发布按钮点击后页面无反应：常见原因是内容检测失败被拦截
                         shot = self._save_debug_screenshot(page, task_id, 'publish_no_confirm')
-                        result['error'] = '点击发布后未确认成功（可能存在表单校验提示）'
+                        reset_to_upload = False
+                        try:
+                            reset_to_upload = page.locator('text=点击上传').first.is_visible()
+                        except Exception:
+                            pass
+                        if reset_to_upload:
+                            result['error'] = ('点击发布后页面被重置回上传页——大概率是内容检测失败'
+                                               '（搬运/重复/画质判定），抖音静默拦截发布；建议更换原创内容或人工确认')
+                        else:
+                            result['error'] = '点击发布后未确认成功（可能存在表单校验提示）'
                         if shot:
                             result['screenshot'] = shot
                         logger.error(result['error'])

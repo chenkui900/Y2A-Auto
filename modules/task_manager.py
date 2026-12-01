@@ -1201,11 +1201,17 @@ def _infer_completed_stages_from_task(task, config=None):
     completed = set()
     if task.get('metadata_json_path_local') or task.get('video_title_original') or task.get('description_original'):
         completed.add(PIPELINE_STAGE_FETCH_INFO)
-    # 仅当「按配置必需的翻译字段」全部存在有效译文时，才推断翻译阶段已完成。
-    # 只看「任一非空」会把「标题有译文但简介为空」的历史半成品误判为已完成：
-    # 每次拾起任务时 _get_completed_stages 会用推断结果覆盖检查点，
-    # 导致重置过的翻译阶段被再次跳过，任务在「跳过翻译→简介缺失→人工审核」间死循环。
-    if not _get_missing_required_translation_fields(task, config if config is not None else {}):
+    # 仅当「原文已采集」且「按配置必需的翻译字段」全部存在有效译文时，才推断翻译阶段已完成。
+    # 只看「任一非空」会把「标题有译文但简介为空」的历史半成品误判为已完成；
+    # 只看「必需字段是否缺失」又会在原文尚未采集时（新任务刚创建、标题/简介都为空）把
+    # 「暂无可译字段」误判为「翻译已完成」：检查点被持久化后，fetch_info 采集到原文就会
+    # 跳过翻译，最终在 _ensure_required_translations_ready 处因译文缺失转入人工审核。
+    # 因此必须先确认至少有一个原文存在，再判断译文是否齐全。
+    has_source_text = bool(
+        _normalize_task_text(task.get('video_title_original')) or
+        _normalize_task_text(task.get('description_original'))
+    )
+    if has_source_text and not _get_missing_required_translation_fields(task, config if config is not None else {}):
         completed.add(PIPELINE_STAGE_TRANSLATE_CONTENT)
     if task.get('tags_generated') is not None:
         completed.add(PIPELINE_STAGE_GENERATE_TAGS)
@@ -3304,13 +3310,24 @@ def _list_queued_upload_tasks(limit=200):
         # 并发让位的任务（preempted=1）处理流程还没跑完，不能走「只上传」的补位路径，
         # 它们由调度器恢复流程，所以这里排除掉。
         rows = conn.execute(
-            "SELECT id, created_at FROM tasks WHERE status = ? AND COALESCE(preempted, 0) = 0 "
+            "SELECT id, created_at, COALESCE(queue_priority, 0) AS queue_priority, queue_position "
+            "FROM tasks WHERE status = ? AND COALESCE(preempted, 0) = 0 "
             "AND video_path_local IS NOT NULL AND TRIM(video_path_local) != '' "
             "AND (upload_progress IS NULL OR upload_progress = '' OR upload_progress NOT LIKE ?) LIMIT ?",
             (TASK_STATES['READY_FOR_UPLOAD'], QUEUE_RETIRED_MARK + '%', int(limit) * 2)
         ).fetchall()
-        # 有下载数据（成品视频/残留分片）的任务优先上传，其余按创建时间
-        ordered = sorted(rows, key=lambda r: (-_download_data_priority(r['id']), r['created_at'] or ''))
+        # 真实启动顺序必须与界面显示的「第 N 位」(queue_position) 完全一致，做到所见即所得。
+        # 之前这里只按「下载数据优先级 + 创建时间」排序，而 _refresh_queue_positions 计算界面位次
+        # 时还额外认 queue_priority（用户点开始/恢复排队的插队标记），两套排序键不一致 →
+        # 用户看到界面重排后的位次，实际上传却仍按老顺序，表现为「暂停恢复后没按新排序」。
+        # 兜底（无位次的任务）沿用 queue_priority → 下载数据 → 创建时间，与界面位次排序键一致。
+        ordered = sorted(rows, key=lambda r: (
+            0 if r['queue_position'] is not None else 1,
+            int(r['queue_position']) if r['queue_position'] is not None else 999999,
+            -int(r['queue_priority'] or 0),
+            -_download_data_priority(r['id']),
+            r['created_at'] or ''
+        ))
         return [row['id'] for row in ordered[:int(limit)]]
     except Exception as e:
         logger.debug(f"读取上传队列失败（忽略）: {e}")
@@ -3419,6 +3436,15 @@ def pump_upload_queue(reason='触发'):
     if not _QUEUE_PUMP_LOCK.acquire(blocking=False):
         return 0
     try:
+        # 取队列前先按当前 queue_priority 重算位次：暂停期间用户可能点过某些任务的
+        # 「开始 / 恢复排队」（写入 queue_priority），恢复上传时必须先反映到 queue_position，
+        # 否则 _list_queued_upload_tasks 会拿到暂停前的旧位次，按老顺序启动。
+        # 这样「暂停 → 重新排序 → 开始」时，实际启动顺序 = 界面看到的新位次。
+        try:
+            _refresh_queue_positions()
+        except Exception:
+            pass
+
         # 「暂停上传」全局开关：不再启动新的上传；在跑的上传自然结束。
         # 下载调度不受影响。恢复后下一轮扫描会自动补位。
         # 「单独启动」的任务（绕过名单内）不受此限制，仍然会被补位启动。
@@ -7231,15 +7257,18 @@ class TaskProcessor:
                 completed_stages = _mark_stage_done(task_id, completed_stages, PIPELINE_STAGE_MODERATE_CONTENT)
         return get_task(task_id) or task
 
-    def _upload_to_bilibili(self, task_id, task_logger, subtitle_prepared=False, skip_delete_files=False):
+    def _upload_to_bilibili(self, task_id, task_logger, subtitle_prepared=False, skip_delete_files=False, parallel_ctx=None):
         """平台上传（并发配额已在 _upload_to_target 统一占用，这里不再重复加锁）。"""
         task = get_task(task_id)
         if not task: return
         try:
-            self._do_upload_to_bilibili(task_id, task_logger, subtitle_prepared=subtitle_prepared, skip_delete_files=skip_delete_files)
+            self._do_upload_to_bilibili(task_id, task_logger, subtitle_prepared=subtitle_prepared, skip_delete_files=skip_delete_files, parallel_ctx=parallel_ctx)
         except TaskCancelledError: raise
         except Exception as e:
-            _mark_failed_unless_interrupted(task_id, f"上传异常: {str(e)}")
+            if parallel_ctx is not None:
+                self._parallel_upload_failure(task_id, task_logger, 'bilibili', parallel_ctx, f"上传异常: {str(e)}")
+            else:
+                _mark_failed_unless_interrupted(task_id, f"上传异常: {str(e)}")
 
     def _upload_to_acfun(self, task_id, task_logger, subtitle_prepared=False):
         """平台上传（并发配额已在 _upload_to_target 统一占用，这里不再重复加锁）。"""
@@ -7251,15 +7280,18 @@ class TaskProcessor:
         except Exception as e:
             _mark_failed_unless_interrupted(task_id, f"上传异常: {str(e)}")
 
-    def _upload_to_douyin(self, task_id, task_logger, subtitle_prepared=False, skip_delete_files=False):
+    def _upload_to_douyin(self, task_id, task_logger, subtitle_prepared=False, skip_delete_files=False, parallel_ctx=None):
         """抖音平台上传（并发配额已在 _upload_to_target 统一占用，这里不再重复加锁）。"""
         task = get_task(task_id)
         if not task: return
         try:
-            self._do_upload_to_douyin(task_id, task_logger, subtitle_prepared=subtitle_prepared, skip_delete_files=skip_delete_files)
+            self._do_upload_to_douyin(task_id, task_logger, subtitle_prepared=subtitle_prepared, skip_delete_files=skip_delete_files, parallel_ctx=parallel_ctx)
         except TaskCancelledError: raise
         except Exception as e:
-            _mark_failed_unless_interrupted(task_id, f"抖音上传异常: {str(e)}")
+            if parallel_ctx is not None:
+                self._parallel_upload_failure(task_id, task_logger, 'douyin', parallel_ctx, f"抖音上传异常: {str(e)}")
+            else:
+                _mark_failed_unless_interrupted(task_id, f"抖音上传异常: {str(e)}")
 
     def _parallel_upload_failure(self, task_id, task_logger, platform, parallel_ctx, error_message, **kwargs):
         """单平台上传失败的落库守卫。

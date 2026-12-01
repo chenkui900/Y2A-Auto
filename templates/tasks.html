@@ -1090,15 +1090,27 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
         if (table.offsetParent === null) return; // 移动端表格隐藏（卡片视图）时不处理
 
         const containerWidth = (table.parentElement && table.parentElement.clientWidth) || 0;
+        const cols = colgroup.querySelectorAll('col');
         const titleCol = colgroup.querySelector('col.col-title');
         const titleExplicit = !!(titleCol && parseFloat(titleCol.style.width));
+        const ths = table.querySelectorAll('thead th');
+
+        // 用 col 的显式宽度求和（而非 th 实测宽度）：table-layout:fixed 下 th 实测宽度
+        // 包含被均摊的多余空间，以它为基准会形成反馈，让「拖一列 → 其他列跟着变」。
         let fixedSum = 0;
-        table.querySelectorAll('thead th').forEach(th => {
-            fixedSum += th.getBoundingClientRect().width || 0;
+        cols.forEach((col, i) => {
+            const th = ths[i];
+            if (!th || th.offsetParent === null) return; // 响应式隐藏的列不计入
+            fixedSum += parseFloat(col.style.width) || th.getBoundingClientRect().width || 0;
         });
-        // 标题列仍为自适应时，为其保留最小可读宽度（需小于默认列宽合计与常见容器的差值，避免未拖动就出滚动条）
+
+        // 标题列已固定（用户拖过列）：表格总宽严格等于各列宽之和，既不留多余空间
+        // 供 fixed 布局均摊，也不压缩列宽，拖一列不再影响其他列。
+        // 标题列自适应时：保留原逻辑，表格铺满容器并为标题列留最小可读宽度。
         const TITLE_MIN = 160;
-        const total = Math.max(containerWidth, Math.ceil(fixedSum) + (titleExplicit ? 0 : TITLE_MIN));
+        const total = titleExplicit
+            ? Math.ceil(fixedSum)
+            : Math.max(containerWidth, Math.ceil(fixedSum) + TITLE_MIN);
         table.style.width = Math.round(total) + 'px';
     }
 
@@ -1131,6 +1143,22 @@ tr.status-awaiting_manual_review td { background-color: rgba(255,193,7,0.05); }
                 const col = colgroup.querySelector('col.' + cls);
                 const th = handle.closest('th');
                 if (!col || !th) return;
+
+                // 关键：标题列默认 auto，在 table-layout:fixed 下会吸收其他列的宽度变化，
+                // 导致「拖某一列时左边的标题列跟着反向变」。用户一旦开始拖拽，就把标题列
+                // 固定为当前实测宽度并持久化，使全部可见列都成为固定宽度，互不联动。
+                const titleCol = colgroup.querySelector('col.col-title');
+                const titleTh = table.querySelector('thead th.col-title');
+                if (titleCol && titleTh && !parseFloat(titleCol.style.width)) {
+                    const titleW = Math.round(titleTh.getBoundingClientRect().width);
+                    if (titleW > 0) {
+                        titleCol.style.width = titleW + 'px';
+                        const savedNow = loadSavedColWidths();
+                        savedNow['col-title'] = titleW;
+                        try { localStorage.setItem(TASKS_COL_WIDTHS_KEY, JSON.stringify(savedNow)); } catch (err) {}
+                    }
+                }
+
                 // 起始宽度优先取表头单元格实测值（col 元素在部分浏览器下 getBoundingClientRect 为 0）
                 const current = th.getBoundingClientRect().width || parseFloat(col.style.width) || 100;
                 columnResizeDrag = { col, cls, handle, startX: e.clientX, startW: current };
